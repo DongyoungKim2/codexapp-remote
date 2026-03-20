@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   transpilePackages: ["@codex-remote/shared"],
   experimental: {
     externalDir: true
@@ -8,4 +9,3 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
-

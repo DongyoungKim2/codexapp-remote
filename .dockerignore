@@ -1,0 +1,13 @@
+.git
+.gitignore
+node_modules
+apps/*/node_modules
+packages/*/node_modules
+apps/web/.next
+apps/bridge/dist
+packages/shared/dist
+coverage
+state
+.env
+.DS_Store
+

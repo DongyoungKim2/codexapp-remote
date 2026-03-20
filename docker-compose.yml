@@ -1,0 +1,51 @@
+services:
+  bridge:
+    build:
+      context: .
+      dockerfile: apps/bridge/Dockerfile
+    environment:
+      CODEX_REMOTE_SESSION_TOKEN: ${CODEX_REMOTE_SESSION_TOKEN:-change-me}
+      CODEX_REMOTE_STATE_DIR: /app/state
+      CODEX_REMOTE_BRIDGE_HOST: 0.0.0.0
+      CODEX_REMOTE_BRIDGE_PORT: 8787
+      CODEX_REMOTE_REPO_ALLOWLIST: /workspace/projects
+      CODEX_REMOTE_OPENAI_MODEL: ${CODEX_REMOTE_OPENAI_MODEL:-gpt-5.4}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - bridge-state:/app/state
+      - ${HOST_PROJECTS_ROOT:-./docker/projects}:/workspace/projects
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_BRIDGE_URL: ${NEXT_PUBLIC_BRIDGE_URL:-}
+        NEXT_PUBLIC_BRIDGE_TOKEN: ${NEXT_PUBLIC_BRIDGE_TOKEN:-}
+    environment:
+      BRIDGE_INTERNAL_URL: http://bridge:8787
+      BRIDGE_AUTH_TOKEN: ${CODEX_REMOTE_SESSION_TOKEN:-change-me}
+    depends_on:
+      - bridge
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    depends_on:
+      - web
+      - bridge
+    environment:
+      BRIDGE_TOKEN: ${CODEX_REMOTE_SESSION_TOKEN:-change-me}
+    volumes:
+      - ./config/caddy/Caddyfile.docker:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+volumes:
+  bridge-state:
+  caddy-data:
+  caddy-config:

@@ -10,17 +10,17 @@ import type {
   RunEvent
 } from "@codex-remote/shared";
 
-const BRIDGE_URL = process.env.NEXT_PUBLIC_BRIDGE_URL ?? "http://localhost:8787";
-const BRIDGE_TOKEN = process.env.NEXT_PUBLIC_BRIDGE_TOKEN ?? "";
+const DEFAULT_BRIDGE_URL = "http://localhost:8787";
 
 async function request<T>(pathname: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set("Content-Type", "application/json");
-  if (BRIDGE_TOKEN) {
-    headers.set("x-codex-token", BRIDGE_TOKEN);
+  const token = resolveServerToken();
+  if (token) {
+    headers.set("x-codex-token", token);
   }
 
-  const response = await fetch(`${BRIDGE_URL}${pathname}`, {
+  const response = await fetch(resolveRequestUrl(pathname), {
     ...init,
     headers,
     cache: "no-store"
@@ -84,10 +84,55 @@ export async function getArtifact(runId: string, kind: ArtifactKind): Promise<Ru
 }
 
 export function eventStreamUrl(runId: string): string {
-  const url = new URL(`${BRIDGE_URL}/api/runs/${runId}/events`);
-  if (BRIDGE_TOKEN) {
-    url.searchParams.set("token", BRIDGE_TOKEN);
+  const base = resolvePublicBridgeBase();
+  const pathname = `/api/runs/${runId}/events`;
+
+  if (!base) {
+    const token = resolvePublicToken();
+    return token ? `${pathname}?token=${encodeURIComponent(token)}` : pathname;
+  }
+
+  const url = new URL(pathname, ensureTrailingSlash(base));
+  const token = resolvePublicToken();
+  if (token) {
+    url.searchParams.set("token", token);
   }
   return url.toString();
 }
 
+function resolveRequestUrl(pathname: string): string {
+  const base = typeof window === "undefined" ? resolveServerBridgeBase() : resolvePublicBridgeBase();
+  if (!base) {
+    return pathname;
+  }
+
+  return new URL(pathname, ensureTrailingSlash(base)).toString();
+}
+
+function resolveServerBridgeBase(): string {
+  return process.env.BRIDGE_INTERNAL_URL
+    ?? process.env.NEXT_PUBLIC_BRIDGE_URL
+    ?? DEFAULT_BRIDGE_URL;
+}
+
+function resolvePublicBridgeBase(): string {
+  return process.env.NEXT_PUBLIC_BRIDGE_URL ?? "";
+}
+
+function resolveServerToken(): string {
+  if (typeof window !== "undefined") {
+    return resolvePublicToken();
+  }
+
+  return process.env.BRIDGE_AUTH_TOKEN
+    ?? process.env.NEXT_PUBLIC_BRIDGE_TOKEN
+    ?? "";
+}
+
+function resolvePublicToken(): string {
+  return process.env.NEXT_PUBLIC_BRIDGE_TOKEN ?? "";
+}
+
+function ensureTrailingSlash(base: string): string {
+  return base.endsWith("/") ? base : `${base}/`;
+}

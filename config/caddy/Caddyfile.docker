@@ -1,0 +1,15 @@
+{
+  auto_https off
+  admin off
+}
+
+:80 {
+  encode zstd gzip
+
+  @bridge path /api/* /healthz
+  reverse_proxy @bridge bridge:8787 {
+    header_up X-Codex-Token {$BRIDGE_TOKEN}
+  }
+
+  reverse_proxy web:3000
+}
