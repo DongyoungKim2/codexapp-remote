@@ -114,11 +114,17 @@ async function handleEventStream(
   events: EventService
 ) {
   const afterSequence = Number(request.headers["last-event-id"] ?? 0);
+  const origin = typeof request.headers.origin === "string" ? request.headers.origin : "";
   reply.hijack();
   reply.raw.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache, no-transform",
-    Connection: "keep-alive"
+    Connection: "keep-alive",
+    ...(origin ? {
+      "Access-Control-Allow-Origin": origin,
+      "Access-Control-Allow-Credentials": "true",
+      Vary: "Origin"
+    } : {})
   });
 
   const sendEvent = (event: Awaited<ReturnType<EventService["list"]>>[number]) => {

@@ -12,9 +12,13 @@ import type {
   AppServerThreadListParams,
   AppServerThreadListResponse,
   AppServerThreadReadResponse,
+  AppServerThreadResumeParams,
+  AppServerThreadResumeResponse,
   AppServerThreadStartParams,
   AppServerThreadStartResponse,
   AppServerTurnInterruptParams,
+  AppServerTurnSteerParams,
+  AppServerTurnSteerResponse,
   AppServerTurnStartParams,
   AppServerTurnStartResponse,
   RequestId
@@ -49,9 +53,11 @@ export interface AppServerBridge {
   subscribe(listener: AppServerListener): () => void;
   getConnectionState(): AppServerConnectionState;
   startThread(params: AppServerThreadStartParams): Promise<AppServerThreadStartResponse>;
+  resumeThread(params: AppServerThreadResumeParams): Promise<AppServerThreadResumeResponse>;
   readThread(threadId: string, includeTurns: boolean): Promise<AppServerThreadReadResponse>;
   listThreads(params?: AppServerThreadListParams): Promise<AppServerThreadListResponse>;
   startTurn(params: AppServerTurnStartParams): Promise<AppServerTurnStartResponse>;
+  steerTurn(params: AppServerTurnSteerParams): Promise<AppServerTurnSteerResponse>;
   interruptTurn(params: AppServerTurnInterruptParams): Promise<void>;
   archiveThread(threadId: string): Promise<void>;
   resolveApproval(
@@ -101,6 +107,10 @@ export class AppServerClient implements AppServerBridge {
     return this.sendRequest<AppServerThreadStartResponse>("thread/start", params);
   }
 
+  async resumeThread(params: AppServerThreadResumeParams): Promise<AppServerThreadResumeResponse> {
+    return this.sendRequest<AppServerThreadResumeResponse>("thread/resume", params);
+  }
+
   async readThread(threadId: string, includeTurns: boolean): Promise<AppServerThreadReadResponse> {
     return this.sendRequest<AppServerThreadReadResponse>("thread/read", {
       threadId,
@@ -118,6 +128,10 @@ export class AppServerClient implements AppServerBridge {
 
   async startTurn(params: AppServerTurnStartParams): Promise<AppServerTurnStartResponse> {
     return this.sendRequest<AppServerTurnStartResponse>("turn/start", params);
+  }
+
+  async steerTurn(params: AppServerTurnSteerParams): Promise<AppServerTurnSteerResponse> {
+    return this.sendRequest<AppServerTurnSteerResponse>("turn/steer", params);
   }
 
   async interruptTurn(params: AppServerTurnInterruptParams): Promise<void> {

@@ -226,6 +226,21 @@ export type AppServerThreadStartResponse = {
   reasoningEffort: string | null;
 };
 
+export type AppServerThreadResumeParams = {
+  threadId: string;
+  cwd?: string | null;
+  approvalPolicy?: AppServerApprovalPolicy | null;
+  approvalsReviewer?: string | null;
+  sandbox?: AppServerSandboxMode | null;
+  config?: Record<string, JsonValue> | null;
+  baseInstructions?: string | null;
+  developerInstructions?: string | null;
+  personality?: string | null;
+  persistExtendedHistory: boolean;
+};
+
+export type AppServerThreadResumeResponse = AppServerThreadStartResponse;
+
 export type AppServerThreadReadResponse = {
   thread: AppServerThread;
 };
@@ -252,6 +267,16 @@ export type AppServerTurnStartParams = {
 
 export type AppServerTurnStartResponse = {
   turn: AppServerTurn;
+};
+
+export type AppServerTurnSteerParams = {
+  threadId: string;
+  input: AppServerUserInput[];
+  expectedTurnId: string;
+};
+
+export type AppServerTurnSteerResponse = {
+  turnId: string;
 };
 
 export type AppServerTurnInterruptParams = {

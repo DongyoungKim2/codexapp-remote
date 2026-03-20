@@ -22,6 +22,7 @@ import {
   resolveApproval,
   sendThreadMessage
 } from "../lib/api";
+import { formatTimestamp } from "../lib/time";
 
 const EVENT_TYPES = [
   "thread.created",
@@ -698,22 +699,4 @@ function replaceItem(turn: ThreadTurn, item: ThreadItem) {
 
 function asString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
-}
-
-function formatTimestamp(value: string | null): string {
-  if (!value) {
-    return "No activity yet";
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit"
-  }).format(date);
 }

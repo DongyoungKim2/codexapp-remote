@@ -10,9 +10,13 @@ import { createApp } from "./app.js";
 import type {
   AppServerNotification,
   AppServerThread,
+  AppServerThreadResumeParams,
+  AppServerThreadResumeResponse,
   AppServerThreadStartParams,
   AppServerThreadStartResponse,
   AppServerTurn,
+  AppServerTurnSteerParams,
+  AppServerTurnSteerResponse,
   AppServerTurnStartParams,
   AppServerTurnStartResponse
 } from "./lib/app-server-protocol.js";
@@ -22,6 +26,7 @@ import type { AppServerBridge, AppServerEvent } from "./services/app-server-clie
 class MockAppServer implements AppServerBridge {
   private readonly listeners = new Set<(event: AppServerEvent) => void>();
   private readonly threads = new Map<string, AppServerThread>();
+  private readonly loadedThreadIds = new Set<string>();
   readonly approvalResolutions: Array<{
     request: { id: string; method: string; rawParams: Record<string, unknown> };
     input: ApprovalDecisionInput;
@@ -70,6 +75,7 @@ class MockAppServer implements AppServerBridge {
       turns: []
     };
     this.threads.set(id, thread);
+    this.loadedThreadIds.add(id);
     return {
       thread,
       model: "gpt-5.4",
@@ -105,10 +111,40 @@ class MockAppServer implements AppServerBridge {
     };
   }
 
+  async resumeThread(params: AppServerThreadResumeParams): Promise<AppServerThreadResumeResponse> {
+    const thread = this.threads.get(params.threadId);
+    if (!thread) {
+      throw new Error(`Thread not found: ${params.threadId}`);
+    }
+
+    this.loadedThreadIds.add(params.threadId);
+    return {
+      thread,
+      model: "gpt-5.4",
+      modelProvider: "openai",
+      serviceTier: null,
+      cwd: thread.cwd,
+      approvalPolicy: params.approvalPolicy ?? "on-request",
+      approvalsReviewer: "user",
+      sandbox: {
+        type: "workspaceWrite",
+        writableRoots: [thread.cwd],
+        readOnlyAccess: { type: "fullAccess" },
+        networkAccess: false,
+        excludeTmpdirEnvVar: false,
+        excludeSlashTmp: false
+      },
+      reasoningEffort: "medium"
+    };
+  }
+
   async startTurn(params: AppServerTurnStartParams): Promise<AppServerTurnStartResponse> {
     const thread = this.threads.get(params.threadId);
     if (!thread) {
       throw new Error(`Thread not found: ${params.threadId}`);
+    }
+    if (!this.loadedThreadIds.has(params.threadId)) {
+      throw new Error(`thread not found: ${params.threadId}`);
     }
 
     const turn: AppServerTurn = {
@@ -120,6 +156,31 @@ class MockAppServer implements AppServerBridge {
     thread.turns = [...thread.turns, turn];
     thread.updatedAt = Math.floor(Date.now() / 1000);
     return { turn };
+  }
+
+  async steerTurn(params: AppServerTurnSteerParams): Promise<AppServerTurnSteerResponse> {
+    const thread = this.threads.get(params.threadId);
+    if (!thread) {
+      throw new Error(`Thread not found: ${params.threadId}`);
+    }
+    if (!this.loadedThreadIds.has(params.threadId)) {
+      throw new Error(`thread not found: ${params.threadId}`);
+    }
+
+    const turn = thread.turns.find((entry) => entry.id === params.expectedTurnId);
+    if (!turn) {
+      throw new Error(`Turn not found: ${params.expectedTurnId}`);
+    }
+
+    turn.items = [
+      ...turn.items,
+      {
+        type: "userMessage",
+        id: `steer-${this.turnCount + 1}`,
+        content: params.input
+      }
+    ];
+    return { turnId: turn.id };
   }
 
   async interruptTurn(): Promise<void> {}
@@ -178,6 +239,7 @@ class MockAppServer implements AppServerBridge {
       turns: []
     });
 
+    this.loadedThreadIds.delete(id);
     return id;
   }
 }

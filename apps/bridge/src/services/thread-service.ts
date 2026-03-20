@@ -154,13 +154,34 @@ export class ThreadService {
 
   async addMessage(threadId: string, input: CreateThreadMessageInput, actor = "operator"): Promise<ThreadDetail> {
     const thread = await this.ensureThreadImported(threadId);
+    const sendMessage = async () => {
+      if (thread.activeTurnId) {
+        await this.appServer.steerTurn({
+          threadId,
+          input: [buildTextInput(input.input)],
+          expectedTurnId: thread.activeTurnId
+        });
+        return;
+      }
 
-    await this.appServer.startTurn({
-      threadId,
-      input: [buildTextInput(input.input)],
-      ...(input.approvalPolicy ? { approvalPolicy: input.approvalPolicy } : {}),
-      sandboxPolicy: buildSandboxPolicy(thread.cwd, input.sandboxMode ?? "workspace-write")
-    });
+      await this.appServer.startTurn({
+        threadId,
+        input: [buildTextInput(input.input)],
+        ...(input.approvalPolicy ? { approvalPolicy: input.approvalPolicy } : {}),
+        sandboxPolicy: buildSandboxPolicy(thread.cwd, input.sandboxMode ?? "workspace-write")
+      });
+    };
+
+    try {
+      await sendMessage();
+    } catch (error) {
+      if (!shouldRetryWithResume(error)) {
+        throw error;
+      }
+
+      await this.resumeThreadIntoSession(thread);
+      await sendMessage();
+    }
 
     await this.store.addAuditLog({
       threadId,
@@ -179,10 +200,22 @@ export class ThreadService {
       throw new Error("Thread does not have an active turn.");
     }
 
-    await this.appServer.interruptTurn({
-      threadId,
-      turnId: thread.activeTurnId
-    });
+    try {
+      await this.appServer.interruptTurn({
+        threadId,
+        turnId: thread.activeTurnId
+      });
+    } catch (error) {
+      if (!shouldRetryWithResume(error)) {
+        throw error;
+      }
+
+      await this.resumeThreadIntoSession(thread);
+      await this.appServer.interruptTurn({
+        threadId,
+        turnId: thread.activeTurnId
+      });
+    }
 
     await this.store.addAuditLog({
       threadId,
@@ -384,6 +417,21 @@ export class ThreadService {
       cwd: remote.cwd,
       defaultBranch: null,
       kind: "discovered"
+    });
+  }
+
+  private async resumeThreadIntoSession(thread: ThreadSummary): Promise<void> {
+    const resumed = await this.appServer.resumeThread({
+      threadId: thread.id,
+      cwd: thread.cwd,
+      persistExtendedHistory: true
+    });
+
+    await this.syncRemoteThread(resumed.thread, {
+      projectId: thread.projectId,
+      origin: thread.origin,
+      archived: thread.archived,
+      fallbackPreview: thread.preview
     });
   }
 
@@ -746,6 +794,10 @@ function deriveDiscoveredProjectName(thread: AppServerThread): string {
 
   const basename = thread.cwd.split("/").filter(Boolean).pop();
   return basename || thread.cwd;
+}
+
+function shouldRetryWithResume(error: unknown): boolean {
+  return error instanceof Error && /thread not found/i.test(error.message);
 }
 
 function applyEventsToTurns(baseTurns: ThreadTurn[], events: ThreadEvent[]): ThreadTurn[] {

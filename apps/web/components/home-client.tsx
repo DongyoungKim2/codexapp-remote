@@ -9,6 +9,7 @@ import type {
 import { useState } from "react";
 
 import { ProjectForm } from "./project-form";
+import { formatTimestamp } from "../lib/time";
 
 type HomeClientProps = {
   projects: ProjectTarget[];
@@ -196,22 +197,4 @@ export function HomeClient({ projects, threads, connection }: HomeClientProps) {
       </div>
     </div>
   );
-}
-
-function formatTimestamp(value: string | null): string {
-  if (!value) {
-    return "No activity yet";
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit"
-  }).format(date);
 }
