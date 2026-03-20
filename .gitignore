@@ -1,0 +1,12 @@
+node_modules
+.next
+dist
+coverage
+.turbo
+state
+*.db
+*.db-shm
+*.db-wal
+.env
+.DS_Store
+

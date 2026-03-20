@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>com.codexremote.web</string>
+    <key>ProgramArguments</key>
+    <array>
+      <string>/opt/homebrew/bin/corepack</string>
+      <string>pnpm</string>
+      <string>--filter</string>
+      <string>@codex-remote/web</string>
+      <string>dev</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/dongyoungkim/Projects/codexapp-remote</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+      <key>NEXT_PUBLIC_BRIDGE_URL</key>
+      <string>http://127.0.0.1:8787</string>
+      <key>NEXT_PUBLIC_BRIDGE_TOKEN</key>
+      <string>change-me</string>
+    </dict>
+    <key>KeepAlive</key>
+    <true/>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/dongyoungkim/Projects/codexapp-remote/state/logs/web.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/dongyoungkim/Projects/codexapp-remote/state/logs/web.err.log</string>
+  </dict>
+</plist>
