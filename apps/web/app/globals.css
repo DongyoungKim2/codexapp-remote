@@ -1,21 +1,22 @@
 :root {
-  --bg: #f4f1ea;
-  --bg-accent: #e8dfcf;
-  --panel: rgba(255, 251, 244, 0.92);
-  --panel-strong: #fffaf2;
-  --line: rgba(59, 42, 19, 0.14);
-  --text: #1f1a14;
-  --muted: #6d6254;
-  --accent: #b45b2e;
-  --accent-soft: rgba(180, 91, 46, 0.13);
-  --ok: #1c7c54;
-  --warn: #b07316;
-  --danger: #9e2c2c;
-  --shadow: 0 22px 60px rgba(74, 47, 19, 0.12);
-  --radius: 20px;
+  --bg: #f2eee5;
+  --bg-accent: #d7e4de;
+  --panel: rgba(252, 250, 245, 0.9);
+  --panel-strong: #fffdf8;
+  --line: rgba(42, 56, 50, 0.14);
+  --text: #19211d;
+  --muted: #66746d;
+  --accent: #1e6b57;
+  --accent-soft: rgba(30, 107, 87, 0.12);
+  --ok: #1e7b52;
+  --warn: #9d6a16;
+  --danger: #a13b3b;
+  --shadow: 0 22px 60px rgba(39, 57, 48, 0.12);
+  --radius: 22px;
   --radius-sm: 14px;
   --font-sans: "Instrument Sans", "Avenir Next", "Segoe UI", sans-serif;
-  --font-display: "Iowan Old Style", "Georgia", serif;
+  --font-display: "Fraunces", "Iowan Old Style", serif;
+  --font-mono: "SFMono-Regular", "Menlo", monospace;
 }
 
 * {
@@ -27,7 +28,7 @@ body {
   margin: 0;
   min-height: 100%;
   background:
-    radial-gradient(circle at top left, rgba(255, 255, 255, 0.78), transparent 32%),
+    radial-gradient(circle at top left, rgba(255, 255, 255, 0.82), transparent 36%),
     linear-gradient(160deg, var(--bg), var(--bg-accent));
   color: var(--text);
   font-family: var(--font-sans);
@@ -45,6 +46,11 @@ textarea {
   font: inherit;
 }
 
+pre,
+code {
+  font-family: var(--font-mono);
+}
+
 .shell {
   min-height: 100vh;
   padding: 24px 16px 48px;
@@ -58,11 +64,17 @@ textarea {
   gap: 16px;
   align-items: center;
   justify-content: space-between;
-  background: rgba(255, 248, 238, 0.72);
-  border: 1px solid rgba(97, 64, 25, 0.12);
-  border-radius: 24px;
+  background: rgba(251, 248, 241, 0.74);
+  border: 1px solid rgba(43, 61, 52, 0.12);
+  border-radius: 26px;
   box-shadow: var(--shadow);
   backdrop-filter: blur(18px);
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5vw, 3.2rem);
+  font-family: var(--font-display);
 }
 
 .eyebrow {
@@ -71,12 +83,6 @@ textarea {
   letter-spacing: 0.16em;
   text-transform: uppercase;
   font-size: 0.72rem;
-}
-
-.topbar h1 {
-  margin: 0;
-  font-size: clamp(2rem, 5vw, 3.2rem);
-  font-family: var(--font-display);
 }
 
 .nav {
@@ -103,7 +109,7 @@ textarea {
 
 .button.primary {
   background: var(--accent);
-  color: #fff7f0;
+  color: #f5fff8;
 }
 
 .button.subtle,
@@ -114,7 +120,7 @@ textarea {
 }
 
 .button.danger {
-  background: rgba(158, 44, 44, 0.12);
+  background: rgba(161, 59, 59, 0.12);
   color: var(--danger);
 }
 
@@ -178,8 +184,8 @@ textarea {
   width: 100%;
   padding: 12px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(96, 60, 20, 0.16);
-  background: rgba(255, 252, 247, 0.85);
+  border: 1px solid rgba(48, 65, 57, 0.16);
+  background: rgba(255, 253, 249, 0.88);
 }
 
 .field textarea {
@@ -192,13 +198,15 @@ textarea {
   gap: 12px;
 }
 
-.list-item {
+.list-item,
+.turn-card,
+.thread-item {
   display: grid;
   gap: 8px;
   padding: 14px;
   border-radius: 16px;
-  background: rgba(255, 250, 242, 0.92);
-  border: 1px solid rgba(104, 68, 26, 0.12);
+  background: rgba(255, 252, 247, 0.95);
+  border: 1px solid rgba(47, 65, 56, 0.12);
 }
 
 .meta {
@@ -216,77 +224,50 @@ textarea {
   min-height: 30px;
   padding: 0 12px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.72);
   border: 1px solid var(--line);
 }
 
-.pill.running,
-.pill.done,
-.pill.waiting_approval,
-.pill.failed,
-.pill.stopped,
-.pill.queued {
+.pill.active,
+.pill.in_progress,
+.pill.ready {
+  background: rgba(30, 123, 82, 0.12);
+  color: var(--ok);
   border-color: transparent;
 }
 
-.pill.running {
-  background: rgba(28, 124, 84, 0.14);
-  color: var(--ok);
+.pill.idle,
+.pill.completed {
+  background: rgba(30, 107, 87, 0.1);
+  color: var(--accent);
+  border-color: transparent;
 }
 
-.pill.done {
-  background: rgba(28, 124, 84, 0.1);
-  color: var(--ok);
-}
-
-.pill.waiting_approval {
-  background: rgba(176, 115, 22, 0.14);
+.pill.interrupted,
+.pill.warn {
+  background: rgba(157, 106, 22, 0.14);
   color: var(--warn);
+  border-color: transparent;
 }
 
-.pill.failed,
-.pill.stopped {
-  background: rgba(158, 44, 44, 0.12);
+.pill.error,
+.pill.failed {
+  background: rgba(161, 59, 59, 0.12);
   color: var(--danger);
+  border-color: transparent;
 }
 
-.pill.queued {
-  background: rgba(82, 67, 48, 0.12);
+.pill.archived,
+.pill.stopped,
+.pill.connecting {
+  background: rgba(96, 108, 101, 0.12);
   color: var(--muted);
+  border-color: transparent;
 }
 
-.event-log,
-.artifact {
-  max-height: 420px;
-  overflow: auto;
-  padding: 0;
-  margin: 0;
-  display: grid;
-  gap: 12px;
-}
-
-.event {
-  list-style: none;
-  padding: 14px;
-  border-radius: 16px;
-  background: rgba(255, 251, 245, 0.92);
-  border: 1px solid rgba(99, 67, 26, 0.12);
-}
-
-.event strong {
-  display: block;
-  margin-bottom: 6px;
-}
-
-.event code,
-.artifact pre {
-  font-family: "SFMono-Regular", "Menlo", monospace;
-}
-
-.artifact pre {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
+.pill.connection.error {
+  background: rgba(161, 59, 59, 0.12);
+  color: var(--danger);
 }
 
 .actions {
@@ -302,6 +283,78 @@ textarea {
 .inline-error {
   margin: 0;
   color: var(--danger);
+}
+
+.thread-stack {
+  display: grid;
+  gap: 12px;
+}
+
+.thread-item p,
+.thread-item pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.thread-item.user {
+  background: rgba(30, 107, 87, 0.08);
+}
+
+.thread-item.agent {
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.thread-item.plan {
+  background: rgba(157, 106, 22, 0.08);
+}
+
+.thread-item.tool {
+  background: rgba(34, 52, 86, 0.06);
+}
+
+.thread-item.subtle {
+  background: rgba(96, 108, 101, 0.08);
+}
+
+.thread-label {
+  color: var(--muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.event-log {
+  max-height: 420px;
+  overflow: auto;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.event {
+  list-style: none;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 251, 245, 0.92);
+  border: 1px solid rgba(47, 65, 56, 0.12);
+}
+
+.event strong {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.event pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.debug-panel summary {
+  cursor: pointer;
+  font-weight: 600;
 }
 
 @media (max-width: 720px) {
@@ -320,4 +373,3 @@ textarea {
     width: 100%;
   }
 }
-

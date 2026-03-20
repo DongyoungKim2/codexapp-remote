@@ -1,4 +1,4 @@
-import type { ArtifactKind, RunEvent, RunEventType } from "@codex-remote/shared";
+import type { ThreadEvent, ThreadEventType } from "@codex-remote/shared";
 
 import { EventBus } from "./event-bus.js";
 import { Store } from "./store.js";
@@ -10,16 +10,16 @@ export class EventService {
   ) {}
 
   async publish(
-    runId: string,
-    type: RunEventType,
+    threadId: string,
+    type: ThreadEventType,
     payload: {
       title?: string | null;
       message?: string | null;
       data?: Record<string, unknown>;
     } = {}
-  ): Promise<RunEvent> {
-    const event = await this.store.appendEvent(runId, {
-      runId,
+  ): Promise<ThreadEvent> {
+    const event = await this.store.appendEvent(threadId, {
+      threadId,
       type,
       title: payload.title ?? null,
       message: payload.message ?? null,
@@ -29,26 +29,11 @@ export class EventService {
     return event;
   }
 
-  async list(runId: string, afterSequence = 0): Promise<RunEvent[]> {
-    return this.store.listEvents(runId, afterSequence);
+  async list(threadId: string, afterSequence = 0): Promise<ThreadEvent[]> {
+    return this.store.listEvents(threadId, afterSequence);
   }
 
-  async putArtifact(runId: string, kind: ArtifactKind, content: string, metadata: Record<string, unknown> = {}): Promise<void> {
-    await this.store.upsertArtifact(runId, kind, content, metadata);
-    await this.publish(runId, "artifact.updated", {
-      title: kind,
-      message: `Artifact updated: ${kind}`,
-      data: {
-        kind
-      }
-    });
-  }
-
-  stream(runId: string): AsyncIterable<RunEvent> {
-    return this.bus.toAsyncIterable(runId);
-  }
-
-  subscribe(runId: string, listener: (event: RunEvent) => void): () => void {
-    return this.bus.subscribe(runId, listener);
+  subscribe(threadId: string, listener: (event: ThreadEvent) => void): () => void {
+    return this.bus.subscribe(threadId, listener);
   }
 }

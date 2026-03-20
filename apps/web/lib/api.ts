@@ -1,13 +1,13 @@
 import type {
-  ArtifactKind,
-  ApprovalRequest,
+  AppServerConnectionState,
+  ApprovalDecisionInput,
   CreateProjectInput,
-  CreateRunInput,
-  Project,
-  Run,
-  RunActionInput,
-  RunArtifact,
-  RunEvent
+  CreateThreadInput,
+  CreateThreadMessageInput,
+  ProjectTarget,
+  ThreadDetail,
+  ThreadEvent,
+  ThreadSummary
 } from "@codex-remote/shared";
 
 const DEFAULT_BRIDGE_URL = "http://localhost:8787";
@@ -34,58 +34,79 @@ async function request<T>(pathname: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export async function listProjects(): Promise<Project[]> {
-  const payload = await request<{ projects: Project[] }>("/api/projects");
+export async function listProjects(): Promise<ProjectTarget[]> {
+  const payload = await request<{ projects: ProjectTarget[] }>("/api/projects");
   return payload.projects;
 }
 
-export async function createProject(input: CreateProjectInput): Promise<Project> {
-  const payload = await request<{ project: Project }>("/api/projects", {
+export async function createProject(input: CreateProjectInput): Promise<ProjectTarget> {
+  const payload = await request<{ project: ProjectTarget }>("/api/projects", {
     method: "POST",
     body: JSON.stringify(input)
   });
   return payload.project;
 }
 
-export async function listRuns(projectId?: string): Promise<Run[]> {
-  const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-  const payload = await request<{ runs: Run[] }>(`/api/runs${suffix}`);
-  return payload.runs;
-}
-
-export async function createRun(input: CreateRunInput): Promise<Run> {
-  const payload = await request<{ run: Run }>("/api/runs", {
-    method: "POST",
-    body: JSON.stringify(input)
-  });
-  return payload.run;
-}
-
-export async function getRunDetail(runId: string): Promise<{
-  run: Run;
-  project: Project | null;
-  approvals: ApprovalRequest[];
-  artifacts: RunArtifact[];
-  events: RunEvent[];
+export async function listThreads(projectId?: string): Promise<{
+  threads: ThreadSummary[];
+  connection: AppServerConnectionState;
 }> {
-  return request(`/api/runs/${runId}`);
+  const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return request(`/api/threads${suffix}`);
 }
 
-export async function sendRunAction(runId: string, input: RunActionInput): Promise<unknown> {
-  return request(`/api/runs/${runId}/actions`, {
+export async function createThread(input: CreateThreadInput): Promise<ThreadDetail> {
+  const payload = await request<{ thread: ThreadDetail }>("/api/threads", {
     method: "POST",
     body: JSON.stringify(input)
   });
+  return payload.thread;
 }
 
-export async function getArtifact(runId: string, kind: ArtifactKind): Promise<RunArtifact> {
-  const payload = await request<{ artifact: RunArtifact }>(`/api/runs/${runId}/artifacts/${kind}`);
-  return payload.artifact;
+export async function getThreadDetail(threadId: string): Promise<ThreadDetail> {
+  const payload = await request<{ thread: ThreadDetail }>(`/api/threads/${threadId}`);
+  return payload.thread;
 }
 
-export function eventStreamUrl(runId: string): string {
+export async function sendThreadMessage(threadId: string, input: CreateThreadMessageInput): Promise<ThreadDetail> {
+  const payload = await request<{ thread: ThreadDetail }>(`/api/threads/${threadId}/messages`, {
+    method: "POST",
+    body: JSON.stringify(input)
+  });
+  return payload.thread;
+}
+
+export async function interruptThread(threadId: string): Promise<ThreadDetail> {
+  const payload = await request<{ thread: ThreadDetail }>(`/api/threads/${threadId}/interrupt`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+  return payload.thread;
+}
+
+export async function resolveApproval(
+  threadId: string,
+  approvalId: string,
+  input: ApprovalDecisionInput
+): Promise<ThreadDetail> {
+  const payload = await request<{ thread: ThreadDetail }>(`/api/threads/${threadId}/approvals/${approvalId}`, {
+    method: "POST",
+    body: JSON.stringify(input)
+  });
+  return payload.thread;
+}
+
+export async function archiveThread(threadId: string): Promise<ThreadDetail> {
+  const payload = await request<{ thread: ThreadDetail }>(`/api/threads/${threadId}/archive`, {
+    method: "POST",
+    body: JSON.stringify({})
+  });
+  return payload.thread;
+}
+
+export function eventStreamUrl(threadId: string): string {
   const base = resolvePublicBridgeBase();
-  const pathname = `/api/runs/${runId}/events`;
+  const pathname = `/api/threads/${threadId}/events`;
 
   if (!base) {
     const token = resolvePublicToken();
@@ -99,6 +120,8 @@ export function eventStreamUrl(runId: string): string {
   }
   return url.toString();
 }
+
+export type LiveThreadEvent = ThreadEvent;
 
 function resolveRequestUrl(pathname: string): string {
   const base = typeof window === "undefined" ? resolveServerBridgeBase() : resolvePublicBridgeBase();

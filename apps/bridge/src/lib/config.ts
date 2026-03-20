@@ -10,14 +10,16 @@ const configSchema = z.object({
   stateDir: z.string().default("./state"),
   sessionToken: z.string().default(""),
   repoAllowlist: z.array(z.string()).default([]),
-  openAiModel: z.string().default("gpt-5.4"),
-  openAiApiKey: z.string().optional()
+  codexBinaryPath: z.string().default("codex"),
+  codexAppServerArgs: z.array(z.string()).default(["app-server"]),
+  appClientName: z.string().default("codex-remote-web"),
+  appClientTitle: z.string().default("Codex Remote Web"),
+  appClientVersion: z.string().default("0.1.0")
 });
 
 export type AppConfig = z.infer<typeof configSchema> & {
   rootDir: string;
   databasePath: string;
-  worktreeRoot: string;
 };
 
 export function loadConfig(rootDir = process.cwd()): AppConfig {
@@ -30,25 +32,31 @@ export function loadConfig(rootDir = process.cwd()): AppConfig {
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean),
-    openAiModel: process.env.CODEX_REMOTE_OPENAI_MODEL,
-    openAiApiKey: process.env.OPENAI_API_KEY
+    codexBinaryPath: process.env.CODEX_REMOTE_CODEX_BINARY,
+    codexAppServerArgs: (process.env.CODEX_REMOTE_APP_SERVER_ARGS ?? "app-server")
+      .split(" ")
+      .map((value) => value.trim())
+      .filter(Boolean),
+    appClientName: process.env.CODEX_REMOTE_CLIENT_NAME,
+    appClientTitle: process.env.CODEX_REMOTE_CLIENT_TITLE,
+    appClientVersion: process.env.CODEX_REMOTE_CLIENT_VERSION
   });
 
   const stateDir = ensureAbsolutePath(rootDir, raw.stateDir);
   const databasePath = path.join(stateDir, "bridge.db");
-  const worktreeRoot = path.join(stateDir, "worktrees");
   const repoAllowlist = raw.repoAllowlist.map((value) => ensureAbsolutePath(rootDir, value));
+  const codexBinaryPath = path.isAbsolute(raw.codexBinaryPath)
+    ? raw.codexBinaryPath
+    : raw.codexBinaryPath;
 
   fs.mkdirSync(stateDir, { recursive: true });
-  fs.mkdirSync(worktreeRoot, { recursive: true });
 
   return {
     ...raw,
     rootDir,
     stateDir,
     databasePath,
-    worktreeRoot,
-    repoAllowlist
+    repoAllowlist,
+    codexBinaryPath
   };
 }
-

@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Codex Remote",
-  description: "Remote control panel for Codex-style runs on a Mac mini"
+  description: "Thin web client for the Codex app runtime on a Mac mini"
 };
 
 export default function RootLayout({
@@ -17,12 +17,12 @@ export default function RootLayout({
         <div className="shell">
           <header className="topbar">
             <div>
-              <p className="eyebrow">Mac Mini Operator Panel</p>
+              <p className="eyebrow">Mac Mini Thin Client</p>
               <h1>Codex Remote</h1>
             </div>
             <nav className="nav">
-              <a href="/">Projects</a>
-              <a href="/runs/new">New Run</a>
+              <a href="/">Home</a>
+              <a href="/threads/new">New thread</a>
             </nav>
           </header>
           <main className="content">{children}</main>
@@ -31,4 +31,3 @@ export default function RootLayout({
     </html>
   );
 }
-

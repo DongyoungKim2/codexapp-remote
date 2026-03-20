@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 describe("EventService", () => {
-  it("replays events in sequence order after a checkpoint", async () => {
+  it("replays thread events in sequence order after a checkpoint", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "codex-remote-events-"));
     tempDirs.push(root);
     const { db } = createDatabase(path.join(root, "bridge.db"));
@@ -27,30 +27,26 @@ describe("EventService", () => {
 
     const project = await store.createProject({
       name: "demo",
-      repoPath: root,
+      cwd: root,
       defaultBranch: "main"
     });
-    const run = await store.createRun({
-      id: "run_test",
+    const thread = await store.createThread({
+      id: "thread_test",
       projectId: project.id,
-      instruction: "demo",
-      baseBranch: "main",
-      backend: "responses_local",
-      policyProfile: "operator",
-      worktreePath: path.join(root, "worktree"),
-      checks: {
-        build: false,
-        test: false
-      }
+      cwd: root,
+      name: null,
+      preview: "hello",
+      status: "idle",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
     });
 
-    await events.publish(run.id, "run.created", { message: "1" });
-    await events.publish(run.id, "run.started", { message: "2" });
-    await events.publish(run.id, "plan.updated", { message: "3" });
+    await events.publish(thread.id, "thread.created", { message: "1" });
+    await events.publish(thread.id, "turn.started", { message: "2" });
+    await events.publish(thread.id, "message.delta", { message: "3" });
 
-    const replay = await events.list(run.id, 1);
+    const replay = await events.list(thread.id, 1);
     expect(replay.map((event) => event.sequence)).toEqual([2, 3]);
     expect(replay.map((event) => event.message)).toEqual(["2", "3"]);
   });
 });
-

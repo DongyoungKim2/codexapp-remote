@@ -1,5 +1,3 @@
-import type { RuntimeAdapter } from "@codex-remote/shared";
-
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 
@@ -7,25 +5,16 @@ import { loadConfig, type AppConfig } from "./lib/config.js";
 import { createDatabase } from "./db/client.js";
 import { EventService } from "./services/event-service.js";
 import { EventBus } from "./services/event-bus.js";
-import { PolicyService } from "./services/policy.js";
-import { ResponsesLocalRuntimeAdapter } from "./runtime/responses-local-runtime.js";
-import { RunService } from "./services/run-service.js";
+import { AppServerClient, type AppServerBridge } from "./services/app-server-client.js";
+import { ProjectAccessService } from "./services/project-access.js";
 import { Store } from "./services/store.js";
-import { WorktreeManager } from "./services/worktree-manager.js";
+import { ThreadService } from "./services/thread-service.js";
 import { registerProjectRoutes } from "./routes/projects.js";
-import { registerRunRoutes } from "./routes/runs.js";
-
-type ServiceBundle = {
-  config: AppConfig;
-  store: Store;
-  events: EventService;
-  policy: PolicyService;
-  worktrees: WorktreeManager;
-};
+import { registerThreadRoutes } from "./routes/threads.js";
 
 type CreateAppOptions = {
   config?: AppConfig;
-  adapterFactory?: (services: ServiceBundle) => Map<string, RuntimeAdapter>;
+  appServer?: AppServerBridge;
 };
 
 export async function createApp(options: CreateAppOptions = {}) {
@@ -43,21 +32,9 @@ export async function createApp(options: CreateAppOptions = {}) {
   const store = new Store(db);
   const bus = new EventBus();
   const events = new EventService(store, bus);
-  const policy = new PolicyService();
-  const worktrees = new WorktreeManager(config.worktreeRoot, config.repoAllowlist);
-  const adapterMap = options.adapterFactory?.({
-    config,
-    store,
-    events,
-    policy,
-    worktrees
-  }) ?? new Map<string, RuntimeAdapter>([
-    [
-      "responses_local",
-      new ResponsesLocalRuntimeAdapter(config, store, events, policy, worktrees)
-    ]
-  ]);
-  const runService = new RunService(store, events, worktrees, adapterMap);
+  const projectAccess = new ProjectAccessService(config.repoAllowlist);
+  const appServer = options.appServer ?? new AppServerClient(config);
+  const threadService = new ThreadService(store, events, projectAccess, appServer);
 
   fastify.addHook("onRequest", async (request, reply) => {
     if (!request.url.startsWith("/api/")) {
@@ -76,11 +53,12 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   fastify.get("/healthz", async () => ({
-    ok: true
+    ok: true,
+    connection: appServer.getConnectionState()
   }));
 
-  await registerProjectRoutes(fastify, runService);
-  await registerRunRoutes(fastify, runService, events);
+  await registerProjectRoutes(fastify, threadService);
+  await registerThreadRoutes(fastify, threadService, events);
 
   return {
     app: fastify,
@@ -88,10 +66,9 @@ export async function createApp(options: CreateAppOptions = {}) {
       config,
       store,
       events,
-      policy,
-      worktrees,
-      runService,
-      adapters: adapterMap
+      projectAccess,
+      appServer,
+      threadService
     }
   };
 }

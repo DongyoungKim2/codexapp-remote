@@ -20,8 +20,8 @@
       <string>change-me</string>
       <key>CODEX_REMOTE_REPO_ALLOWLIST</key>
       <string>/Users/dongyoungkim/Projects</string>
-      <key>OPENAI_API_KEY</key>
-      <string>set-me</string>
+      <key>CODEX_REMOTE_CODEX_BINARY</key>
+      <string>/Applications/Codex.app/Contents/Resources/codex</string>
     </dict>
     <key>KeepAlive</key>
     <true/>
@@ -33,4 +33,3 @@
     <string>/Users/dongyoungkim/Projects/codexapp-remote/state/logs/bridge.err.log</string>
   </dict>
 </plist>
-

@@ -1,47 +1,57 @@
-import { and, asc, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gt } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 
 import type {
-  ApprovalRequest,
+  ApprovalPrompt,
   ApprovalScope,
-  ArtifactKind,
+  ApprovalStatus,
   AuditLog,
-  PolicyProfile,
-  Project,
-  Run,
-  RunArtifact,
-  RunBackend,
-  RunEvent,
-  RunStatus
+  ProjectTarget,
+  ThreadEvent,
+  ThreadStatus,
+  ThreadSummary,
+  TurnStatus
 } from "@codex-remote/shared";
 
-import { artifactsTable, auditLogsTable, approvalsTable, projectsTable, runEventsTable, runsTable } from "../db/schema.js";
+import {
+  approvalPromptsTable,
+  projectsTable,
+  threadAuditLogsTable,
+  threadEventsTable,
+  threadsTable
+} from "../db/schema.js";
 import { newId, nowIso, safeJsonParse } from "../lib/utils.js";
 
 type Database = BetterSQLite3Database<typeof import("../db/schema.js")>;
 
-type CreateRunArgs = {
-  id?: string;
+type CreateThreadArgs = {
+  id: string;
   projectId: string;
-  instruction: string;
-  baseBranch: string | null;
-  backend: RunBackend;
-  policyProfile: PolicyProfile;
-  worktreePath: string;
-  checks: Run["checks"];
+  cwd: string;
+  name: string | null;
+  preview: string;
+  status: ThreadStatus;
+  archived?: boolean;
+  sourceTag?: string;
+  createdAt: string;
+  updatedAt: string;
 };
 
-type RunPatch = Partial<{
-  status: RunStatus;
-  finalSummary: string | null;
-  worktreePath: string | null;
-  branchName: string | null;
-  startedAt: string | null;
-  finishedAt: string | null;
+type ThreadPatch = Partial<{
+  cwd: string;
+  name: string | null;
+  preview: string;
+  status: ThreadStatus;
+  archived: boolean;
+  activeTurnId: string | null;
+  lastTurnId: string | null;
+  lastTurnStatus: TurnStatus | null;
+  lastMessageAt: string | null;
   lastEventSequence: number;
+  updatedAt: string;
 }>;
 
-type EventInput = Omit<RunEvent, "sequence" | "createdAt"> & {
+type ThreadEventInput = Omit<ThreadEvent, "sequence" | "createdAt"> & {
   title?: string | null;
   message?: string | null;
   data?: Record<string, unknown>;
@@ -50,22 +60,26 @@ type EventInput = Omit<RunEvent, "sequence" | "createdAt"> & {
 export class Store {
   constructor(private readonly db: Database) {}
 
-  async listProjects(): Promise<Project[]> {
+  async listProjects(): Promise<ProjectTarget[]> {
     const rows = this.db.select().from(projectsTable).orderBy(desc(projectsTable.updatedAt)).all();
     return rows.map(mapProject);
   }
 
-  async getProject(projectId: string): Promise<Project | null> {
+  async getProject(projectId: string): Promise<ProjectTarget | null> {
     const row = this.db.select().from(projectsTable).where(eq(projectsTable.id, projectId)).get();
     return row ? mapProject(row) : null;
   }
 
-  async createProject(input: { name: string; repoPath: string; defaultBranch: string | null }): Promise<Project> {
+  async createProject(input: {
+    name: string;
+    cwd: string;
+    defaultBranch: string | null;
+  }): Promise<ProjectTarget> {
     const createdAt = nowIso();
     const record = {
       id: newId("project"),
       name: input.name,
-      repoPath: input.repoPath,
+      repoPath: input.cwd,
       defaultBranch: input.defaultBranch,
       createdAt,
       updatedAt: createdAt,
@@ -77,94 +91,109 @@ export class Store {
   }
 
   async touchProject(projectId: string): Promise<void> {
+    const timestamp = nowIso();
     this.db
       .update(projectsTable)
-      .set({ lastRunAt: nowIso(), updatedAt: nowIso() })
+      .set({ lastRunAt: timestamp, updatedAt: timestamp })
       .where(eq(projectsTable.id, projectId))
       .run();
   }
 
-  async listRuns(projectId?: string): Promise<Run[]> {
-    const query = this.db.select().from(runsTable);
+  async listThreads(projectId?: string): Promise<ThreadSummary[]> {
+    const query = this.db.select().from(threadsTable);
     const rows = (projectId
-      ? query.where(eq(runsTable.projectId, projectId))
+      ? query.where(eq(threadsTable.projectId, projectId))
       : query)
-      .orderBy(desc(runsTable.createdAt))
+      .orderBy(desc(threadsTable.updatedAt))
       .all();
-    return rows.map(mapRun);
+
+    const projects = await this.listProjects();
+    const names = new Map(projects.map((project) => [project.id, project.name]));
+    return rows.map((row) => mapThread(row, names.get(row.projectId) ?? null));
   }
 
-  async getRun(runId: string): Promise<Run | null> {
-    const row = this.db.select().from(runsTable).where(eq(runsTable.id, runId)).get();
-    return row ? mapRun(row) : null;
+  async getThread(threadId: string): Promise<ThreadSummary | null> {
+    const row = this.db.select().from(threadsTable).where(eq(threadsTable.id, threadId)).get();
+    if (!row) {
+      return null;
+    }
+
+    const project = await this.getProject(row.projectId);
+    return mapThread(row, project?.name ?? null);
   }
 
-  async createRun(args: CreateRunArgs): Promise<Run> {
-    const createdAt = nowIso();
+  async createThread(args: CreateThreadArgs): Promise<ThreadSummary> {
     const record = {
-      id: args.id ?? newId("run"),
+      id: args.id,
       projectId: args.projectId,
-      instruction: args.instruction,
-      baseBranch: args.baseBranch,
-      branchName: null,
-      backend: args.backend,
-      policyProfile: args.policyProfile,
-      status: "queued",
-      worktreePath: args.worktreePath,
-      finalSummary: null,
-      checksBuild: args.checks.build ? 1 : 0,
-      checksTest: args.checks.test ? 1 : 0,
+      cwd: args.cwd,
+      name: args.name,
+      preview: args.preview,
+      status: args.status,
+      archived: args.archived ? 1 : 0,
+      activeTurnId: null,
+      lastTurnId: null,
+      lastTurnStatus: null,
+      lastMessageAt: null,
+      sourceTag: args.sourceTag ?? "web",
       lastEventSequence: 0,
-      createdAt,
-      updatedAt: createdAt,
-      startedAt: null,
-      finishedAt: null
-    } as const;
+      createdAt: args.createdAt,
+      updatedAt: args.updatedAt
+    };
 
-    this.db.insert(runsTable).values(record).run();
-    return mapRun(record);
+    this.db.insert(threadsTable).values(record).run();
+    const project = await this.getProject(args.projectId);
+    return mapThread(record, project?.name ?? null);
   }
 
-  async updateRun(runId: string, patch: RunPatch): Promise<Run> {
-    const current = await this.getRun(runId);
+  async updateThread(threadId: string, patch: ThreadPatch): Promise<ThreadSummary> {
+    const current = this.db.select().from(threadsTable).where(eq(threadsTable.id, threadId)).get();
     if (!current) {
-      throw new Error(`Run not found: ${runId}`);
+      throw new Error(`Thread not found: ${threadId}`);
     }
 
     this.db
-      .update(runsTable)
+      .update(threadsTable)
       .set({
-        status: patch.status ?? current.status,
-        finalSummary: patch.finalSummary ?? current.finalSummary,
-        worktreePath: patch.worktreePath ?? current.worktreePath,
-        branchName: patch.branchName ?? current.branchName,
-        startedAt: patch.startedAt ?? current.startedAt,
-        finishedAt: patch.finishedAt ?? current.finishedAt,
+        cwd: "cwd" in patch ? patch.cwd ?? current.cwd : current.cwd,
+        name: "name" in patch ? patch.name ?? null : current.name,
+        preview: "preview" in patch ? patch.preview ?? current.preview : current.preview,
+        status: "status" in patch ? patch.status ?? current.status : current.status,
+        archived: patch.archived === undefined ? current.archived : patch.archived ? 1 : 0,
+        activeTurnId: "activeTurnId" in patch ? patch.activeTurnId ?? null : current.activeTurnId,
+        lastTurnId: "lastTurnId" in patch ? patch.lastTurnId ?? null : current.lastTurnId,
+        lastTurnStatus: "lastTurnStatus" in patch ? patch.lastTurnStatus ?? null : current.lastTurnStatus,
+        lastMessageAt: "lastMessageAt" in patch ? patch.lastMessageAt ?? null : current.lastMessageAt,
         lastEventSequence: patch.lastEventSequence ?? current.lastEventSequence,
-        updatedAt: nowIso()
+        updatedAt: patch.updatedAt ?? nowIso()
       })
-      .where(eq(runsTable.id, runId))
+      .where(eq(threadsTable.id, threadId))
       .run();
 
-    const next = await this.getRun(runId);
+    const next = await this.getThread(threadId);
     if (!next) {
-      throw new Error(`Run not found after update: ${runId}`);
+      throw new Error(`Thread not found after update: ${threadId}`);
     }
 
     return next;
   }
 
-  async appendEvent(runId: string, input: EventInput): Promise<RunEvent> {
-    const result = this.db.transaction((tx) => {
-      const runRow = tx.select({ lastEventSequence: runsTable.lastEventSequence }).from(runsTable).where(eq(runsTable.id, runId)).get();
-      if (!runRow) {
-        throw new Error(`Run not found for event append: ${runId}`);
+  async appendEvent(threadId: string, input: ThreadEventInput): Promise<ThreadEvent> {
+    return this.db.transaction((tx) => {
+      const threadRow = tx
+        .select({ lastEventSequence: threadsTable.lastEventSequence })
+        .from(threadsTable)
+        .where(eq(threadsTable.id, threadId))
+        .get();
+
+      if (!threadRow) {
+        throw new Error(`Thread not found for event append: ${threadId}`);
       }
 
-      const sequence = runRow.lastEventSequence + 1;
+      const sequence = threadRow.lastEventSequence + 1;
       const createdAt = nowIso();
-      tx.insert(runEventsTable).values({
-        runId,
+      tx.insert(threadEventsTable).values({
+        threadId,
         sequence,
         type: input.type,
         title: input.title ?? null,
@@ -173,38 +202,40 @@ export class Store {
         createdAt
       }).run();
 
-      tx.update(runsTable).set({
-        lastEventSequence: sequence,
-        updatedAt: createdAt
-      }).where(eq(runsTable.id, runId)).run();
+      tx
+        .update(threadsTable)
+        .set({
+          lastEventSequence: sequence,
+          updatedAt: createdAt
+        })
+        .where(eq(threadsTable.id, threadId))
+        .run();
 
       return {
-        runId,
+        threadId,
         sequence,
         type: input.type,
         title: input.title ?? null,
         message: input.message ?? null,
         createdAt,
         data: input.data ?? {}
-      } satisfies RunEvent;
+      };
     });
-
-    return result;
   }
 
-  async listEvents(runId: string, afterSequence = 0): Promise<RunEvent[]> {
+  async listEvents(threadId: string, afterSequence = 0): Promise<ThreadEvent[]> {
     const rows = this.db
       .select()
-      .from(runEventsTable)
-      .where(and(eq(runEventsTable.runId, runId), gt(runEventsTable.sequence, afterSequence)))
-      .orderBy(asc(runEventsTable.sequence))
+      .from(threadEventsTable)
+      .where(and(eq(threadEventsTable.threadId, threadId), gt(threadEventsTable.sequence, afterSequence)))
+      .orderBy(asc(threadEventsTable.sequence))
       .all();
 
     return rows.map((row) => ({
       id: row.id,
-      runId: row.runId,
+      threadId: row.threadId,
       sequence: row.sequence,
-      type: row.type as RunEvent["type"],
+      type: row.type as ThreadEvent["type"],
       title: row.title,
       message: row.message,
       createdAt: row.createdAt,
@@ -213,200 +244,170 @@ export class Store {
   }
 
   async createApproval(args: {
-    runId: string;
-    kind: ApprovalRequest["kind"];
-    command: string;
-  }): Promise<ApprovalRequest> {
+    id: string;
+    threadId: string;
+    turnId: string | null;
+    itemId: string | null;
+    approvalId: string | null;
+    kind: ApprovalPrompt["kind"];
+    requestMethod: string;
+    reason: string | null;
+    command: string | null;
+    availableScopes: ApprovalScope[];
+    rawParams: Record<string, unknown>;
+  }): Promise<ApprovalPrompt> {
+    const existing = this.db.select().from(approvalPromptsTable).where(eq(approvalPromptsTable.id, args.id)).get();
+    if (existing) {
+      return mapApproval(existing);
+    }
+
     const createdAt = nowIso();
     const record = {
-      id: newId("approval"),
-      runId: args.runId,
+      id: args.id,
+      threadId: args.threadId,
+      turnId: args.turnId,
+      itemId: args.itemId,
+      approvalId: args.approvalId,
       kind: args.kind,
+      requestMethod: args.requestMethod,
       status: "pending",
+      reason: args.reason,
       command: args.command,
       scope: null,
+      availableScopes: JSON.stringify(args.availableScopes),
       note: null,
+      rawParams: JSON.stringify(args.rawParams),
       createdAt,
       resolvedAt: null
     } as const;
 
-    this.db.insert(approvalsTable).values(record).run();
+    this.db.insert(approvalPromptsTable).values(record).run();
     return mapApproval(record);
   }
 
-  async listApprovals(runId: string): Promise<ApprovalRequest[]> {
-    const rows = this.db.select().from(approvalsTable).where(eq(approvalsTable.runId, runId)).orderBy(desc(approvalsTable.createdAt)).all();
+  async getApproval(id: string): Promise<ApprovalPrompt | null> {
+    const row = this.db.select().from(approvalPromptsTable).where(eq(approvalPromptsTable.id, id)).get();
+    return row ? mapApproval(row) : null;
+  }
+
+  async getApprovalRawParams(id: string): Promise<Record<string, unknown>> {
+    const row = this.db.select().from(approvalPromptsTable).where(eq(approvalPromptsTable.id, id)).get();
+    if (!row) {
+      throw new Error(`Approval prompt not found: ${id}`);
+    }
+
+    return safeJsonParse<Record<string, unknown>>(row.rawParams, {});
+  }
+
+  async listApprovals(threadId: string): Promise<ApprovalPrompt[]> {
+    const rows = this.db
+      .select()
+      .from(approvalPromptsTable)
+      .where(eq(approvalPromptsTable.threadId, threadId))
+      .orderBy(desc(approvalPromptsTable.createdAt))
+      .all();
+
     return rows.map(mapApproval);
   }
 
   async resolveApproval(args: {
-    requestId: string;
-    approved: boolean;
-    scope: ApprovalScope;
+    id: string;
+    status: Exclude<ApprovalStatus, "pending">;
+    scope: ApprovalScope | null;
     note?: string;
-  }): Promise<ApprovalRequest> {
-    const row = this.db.select().from(approvalsTable).where(eq(approvalsTable.id, args.requestId)).get();
-    if (!row) {
-      throw new Error(`Approval request not found: ${args.requestId}`);
+  }): Promise<ApprovalPrompt> {
+    const current = this.db.select().from(approvalPromptsTable).where(eq(approvalPromptsTable.id, args.id)).get();
+    if (!current) {
+      throw new Error(`Approval prompt not found: ${args.id}`);
     }
 
     const resolvedAt = nowIso();
     this.db
-      .update(approvalsTable)
+      .update(approvalPromptsTable)
       .set({
-        status: args.approved ? "approved" : "rejected",
+        status: args.status,
         scope: args.scope,
         note: args.note ?? null,
         resolvedAt
       })
-      .where(eq(approvalsTable.id, args.requestId))
+      .where(eq(approvalPromptsTable.id, args.id))
       .run();
 
-    const next = this.db.select().from(approvalsTable).where(eq(approvalsTable.id, args.requestId)).get();
+    const next = await this.getApproval(args.id);
     if (!next) {
-      throw new Error(`Approval request not found after update: ${args.requestId}`);
+      throw new Error(`Approval prompt not found after update: ${args.id}`);
     }
 
-    return mapApproval(next);
+    return next;
   }
 
-  async upsertArtifact(runId: string, kind: ArtifactKind, content: string, metadata: Record<string, unknown> = {}): Promise<RunArtifact> {
-    const current = this.db
-      .select()
-      .from(artifactsTable)
-      .where(and(eq(artifactsTable.runId, runId), eq(artifactsTable.kind, kind)))
-      .get();
-
-    const timestamp = nowIso();
-    const next = current
-      ? {
-          ...current,
-          content,
-          metadata: JSON.stringify(metadata),
-          updatedAt: timestamp
-        }
-      : {
-          id: newId("artifact"),
-          runId,
-          kind,
-          content,
-          metadata: JSON.stringify(metadata),
-          createdAt: timestamp,
-          updatedAt: timestamp
-        };
-
-    if (current) {
-      this.db
-        .update(artifactsTable)
-        .set({
-          content: next.content,
-          metadata: next.metadata,
-          updatedAt: next.updatedAt
-        })
-        .where(eq(artifactsTable.id, current.id))
-        .run();
-    } else {
-      this.db.insert(artifactsTable).values(next).run();
-    }
-
-    return mapArtifact(next);
-  }
-
-  async getArtifact(runId: string, kind: ArtifactKind): Promise<RunArtifact | null> {
-    const row = this.db.select().from(artifactsTable).where(and(eq(artifactsTable.runId, runId), eq(artifactsTable.kind, kind))).get();
-    return row ? mapArtifact(row) : null;
-  }
-
-  async listArtifacts(runId: string): Promise<RunArtifact[]> {
-    const rows = this.db.select().from(artifactsTable).where(eq(artifactsTable.runId, runId)).orderBy(asc(artifactsTable.kind)).all();
-    return rows.map(mapArtifact);
-  }
-
-  async addAuditLog(input: Omit<AuditLog, "id" | "createdAt">): Promise<AuditLog> {
-    const record: AuditLog = {
+  async addAuditLog(args: {
+    threadId: string | null;
+    actor: string;
+    action: string;
+    detail: string;
+  }): Promise<AuditLog> {
+    const record = {
       id: newId("audit"),
-      createdAt: nowIso(),
-      ...input
+      threadId: args.threadId,
+      actor: args.actor,
+      action: args.action,
+      detail: args.detail,
+      createdAt: nowIso()
     };
-    this.db.insert(auditLogsTable).values(record).run();
+
+    this.db.insert(threadAuditLogsTable).values(record).run();
     return record;
-  }
-
-  async listAuditLogs(runIds: string[]): Promise<AuditLog[]> {
-    if (!runIds.length) {
-      return [];
-    }
-
-    const rows = this.db.select().from(auditLogsTable).where(inArray(auditLogsTable.runId, runIds)).orderBy(desc(auditLogsTable.createdAt)).all();
-    return rows.map((row) => ({
-      id: row.id,
-      runId: row.runId,
-      actor: row.actor,
-      action: row.action,
-      detail: row.detail,
-      createdAt: row.createdAt
-    }));
   }
 }
 
-function mapProject(row: typeof projectsTable.$inferSelect): Project {
+function mapProject(row: typeof projectsTable.$inferSelect): ProjectTarget {
   return {
     id: row.id,
     name: row.name,
-    repoPath: row.repoPath,
-    defaultBranch: row.defaultBranch ?? null,
+    cwd: row.repoPath,
+    defaultBranch: row.defaultBranch,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    lastRunAt: row.lastRunAt ?? null
+    lastThreadAt: row.lastRunAt
   };
 }
 
-function mapRun(row: typeof runsTable.$inferSelect): Run {
+function mapThread(row: typeof threadsTable.$inferSelect, projectName: string | null): ThreadSummary {
   return {
     id: row.id,
     projectId: row.projectId,
-    instruction: row.instruction,
-    baseBranch: row.baseBranch ?? null,
-    branchName: row.branchName ?? null,
-    backend: row.backend as RunBackend,
-    policyProfile: row.policyProfile as PolicyProfile,
-    status: row.status as RunStatus,
-    worktreePath: row.worktreePath ?? null,
-    finalSummary: row.finalSummary ?? null,
+    projectName,
+    cwd: row.cwd,
+    name: row.name,
+    preview: row.preview,
+    status: row.status as ThreadStatus,
+    archived: Boolean(row.archived),
+    activeTurnId: row.activeTurnId,
+    lastTurnId: row.lastTurnId,
+    lastTurnStatus: row.lastTurnStatus as TurnStatus | null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    startedAt: row.startedAt ?? null,
-    finishedAt: row.finishedAt ?? null,
-    lastEventSequence: row.lastEventSequence,
-    checks: {
-      build: Boolean(row.checksBuild),
-      test: Boolean(row.checksTest)
-    }
+    lastMessageAt: row.lastMessageAt,
+    lastEventSequence: row.lastEventSequence
   };
 }
 
-function mapApproval(row: typeof approvalsTable.$inferSelect): ApprovalRequest {
+function mapApproval(row: typeof approvalPromptsTable.$inferSelect): ApprovalPrompt {
   return {
     id: row.id,
-    runId: row.runId,
-    kind: row.kind as ApprovalRequest["kind"],
-    status: row.status as ApprovalRequest["status"],
+    threadId: row.threadId,
+    turnId: row.turnId,
+    itemId: row.itemId,
+    kind: row.kind as ApprovalPrompt["kind"],
+    requestMethod: row.requestMethod,
+    status: row.status as ApprovalPrompt["status"],
+    reason: row.reason,
     command: row.command,
-    scope: (row.scope as ApprovalRequest["scope"]) ?? null,
-    note: row.note ?? null,
+    scope: row.scope as ApprovalScope | null,
+    availableScopes: safeJsonParse<ApprovalScope[]>(row.availableScopes, ["once"]),
+    note: row.note,
     createdAt: row.createdAt,
-    resolvedAt: row.resolvedAt ?? null
-  };
-}
-
-function mapArtifact(row: typeof artifactsTable.$inferSelect): RunArtifact {
-  return {
-    id: row.id,
-    runId: row.runId,
-    kind: row.kind as ArtifactKind,
-    content: row.content,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-    metadata: safeJsonParse<Record<string, unknown>>(row.metadata, {})
+    resolvedAt: row.resolvedAt
   };
 }

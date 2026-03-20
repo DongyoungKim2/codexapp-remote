@@ -7,7 +7,7 @@
   encode zstd gzip
 
   @bridge path /api/* /healthz
-  reverse_proxy @bridge bridge:8787 {
+  reverse_proxy @bridge {$BRIDGE_UPSTREAM} {
     header_up X-Codex-Token {$BRIDGE_TOKEN}
   }
 

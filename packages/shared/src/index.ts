@@ -1,97 +1,168 @@
 import { z } from "zod";
 
-export const runStatusSchema = z.enum([
-  "queued",
-  "running",
-  "waiting_approval",
-  "done",
+export const approvalPolicySchema = z.enum([
+  "untrusted",
+  "on-failure",
+  "on-request",
+  "never"
+]);
+
+export type ApprovalPolicy = z.infer<typeof approvalPolicySchema>;
+
+export const sandboxModeSchema = z.enum([
+  "read-only",
+  "workspace-write",
+  "danger-full-access"
+]);
+
+export type SandboxMode = z.infer<typeof sandboxModeSchema>;
+
+export const threadStatusSchema = z.enum([
+  "idle",
+  "active",
+  "archived",
+  "error",
+  "unknown"
+]);
+
+export type ThreadStatus = z.infer<typeof threadStatusSchema>;
+
+export const turnStatusSchema = z.enum([
+  "in_progress",
+  "completed",
+  "interrupted",
   "failed",
+  "unknown"
+]);
+
+export type TurnStatus = z.infer<typeof turnStatusSchema>;
+
+export const messagePhaseSchema = z.enum([
+  "analysis",
+  "commentary",
+  "final",
+  "unknown"
+]);
+
+export type MessagePhase = z.infer<typeof messagePhaseSchema>;
+
+export const connectionStatusSchema = z.enum([
+  "connecting",
+  "ready",
+  "error",
   "stopped"
 ]);
 
-export type RunStatus = z.infer<typeof runStatusSchema>;
+export type ConnectionStatus = z.infer<typeof connectionStatusSchema>;
 
-export const runBackendSchema = z.enum(["responses_local"]);
-export type RunBackend = z.infer<typeof runBackendSchema>;
-
-export const policyProfileSchema = z.enum(["review", "operator"]);
-export type PolicyProfile = z.infer<typeof policyProfileSchema>;
-
-export const runEventTypeSchema = z.enum([
-  "run.created",
-  "run.started",
-  "plan.updated",
-  "command.started",
-  "command.completed",
-  "file.changed",
+export const threadEventTypeSchema = z.enum([
+  "thread.created",
+  "thread.updated",
+  "thread.archived",
+  "thread.status.changed",
+  "turn.started",
+  "turn.completed",
+  "turn.interrupted",
+  "turn.failed",
+  "item.started",
+  "item.completed",
+  "message.delta",
+  "plan.delta",
+  "command.output.delta",
+  "file.output.delta",
   "approval.requested",
   "approval.resolved",
-  "run.completed",
-  "run.failed",
-  "run.stopped",
-  "artifact.updated"
+  "thread.error"
 ]);
 
-export type RunEventType = z.infer<typeof runEventTypeSchema>;
+export type ThreadEventType = z.infer<typeof threadEventTypeSchema>;
 
-export const projectSchema = z.object({
+export const projectTargetSchema = z.object({
   id: z.string(),
   name: z.string(),
-  repoPath: z.string(),
+  cwd: z.string(),
   defaultBranch: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
-  lastRunAt: z.string().nullable()
+  lastThreadAt: z.string().nullable()
 });
 
-export type Project = z.infer<typeof projectSchema>;
+export type ProjectTarget = z.infer<typeof projectTargetSchema>;
 
-export const runChecksSchema = z.object({
-  build: z.boolean().default(false),
-  test: z.boolean().default(false)
-});
-
-export type RunChecks = z.infer<typeof runChecksSchema>;
-
-export const runSchema = z.object({
+const threadItemBaseSchema = z.object({
   id: z.string(),
-  projectId: z.string(),
-  instruction: z.string(),
-  baseBranch: z.string().nullable(),
-  branchName: z.string().nullable(),
-  backend: runBackendSchema,
-  policyProfile: policyProfileSchema,
-  status: runStatusSchema,
-  worktreePath: z.string().nullable(),
-  finalSummary: z.string().nullable(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  startedAt: z.string().nullable(),
-  finishedAt: z.string().nullable(),
-  lastEventSequence: z.number().int().nonnegative(),
-  checks: runChecksSchema
+  turnId: z.string()
 });
 
-export type Run = z.infer<typeof runSchema>;
-
-export const runEventSchema = z.object({
-  id: z.number().int().positive().optional(),
-  runId: z.string(),
-  sequence: z.number().int().nonnegative(),
-  type: runEventTypeSchema,
-  title: z.string().nullable().default(null),
-  message: z.string().nullable().default(null),
-  createdAt: z.string(),
-  data: z.record(z.string(), z.unknown()).default({})
+export const userMessageItemSchema = threadItemBaseSchema.extend({
+  type: z.literal("user_message"),
+  text: z.string()
 });
 
-export type RunEvent = z.infer<typeof runEventSchema>;
+export const agentMessageItemSchema = threadItemBaseSchema.extend({
+  type: z.literal("agent_message"),
+  text: z.string(),
+  phase: messagePhaseSchema,
+  status: z.enum(["streaming", "completed"])
+});
+
+export const planItemSchema = threadItemBaseSchema.extend({
+  type: z.literal("plan"),
+  text: z.string()
+});
+
+export const commandExecutionItemSchema = threadItemBaseSchema.extend({
+  type: z.literal("command_execution"),
+  command: z.string(),
+  cwd: z.string(),
+  output: z.string().nullable(),
+  status: z.enum(["in_progress", "completed", "failed", "interrupted"]),
+  exitCode: z.number().int().nullable(),
+  durationMs: z.number().int().nullable()
+});
+
+export const fileChangeItemSchema = threadItemBaseSchema.extend({
+  type: z.literal("file_change"),
+  summary: z.string(),
+  status: z.string()
+});
+
+export const reasoningItemSchema = threadItemBaseSchema.extend({
+  type: z.literal("reasoning"),
+  text: z.string()
+});
+
+export const unknownItemSchema = threadItemBaseSchema.extend({
+  type: z.literal("unknown"),
+  label: z.string(),
+  content: z.string().nullable()
+});
+
+export const threadItemSchema = z.discriminatedUnion("type", [
+  userMessageItemSchema,
+  agentMessageItemSchema,
+  planItemSchema,
+  commandExecutionItemSchema,
+  fileChangeItemSchema,
+  reasoningItemSchema,
+  unknownItemSchema
+]);
+
+export type ThreadItem = z.infer<typeof threadItemSchema>;
+
+export const threadTurnSchema = z.object({
+  id: z.string(),
+  status: turnStatusSchema,
+  error: z.string().nullable(),
+  items: z.array(threadItemSchema)
+});
+
+export type ThreadTurn = z.infer<typeof threadTurnSchema>;
 
 export const approvalKindSchema = z.enum([
-  "write_command",
-  "network_command",
-  "dangerous_command",
-  "git_push"
+  "command_execution",
+  "file_change",
+  "permissions"
 ]);
 
 export type ApprovalKind = z.infer<typeof approvalKindSchema>;
@@ -105,88 +176,123 @@ export const approvalStatusSchema = z.enum([
 
 export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
 
-export const approvalScopeSchema = z.enum(["once", "run"]);
+export const approvalScopeSchema = z.enum([
+  "once",
+  "turn",
+  "session"
+]);
+
 export type ApprovalScope = z.infer<typeof approvalScopeSchema>;
 
-export const approvalRequestSchema = z.object({
+export const approvalPromptSchema = z.object({
   id: z.string(),
-  runId: z.string(),
+  threadId: z.string(),
+  turnId: z.string().nullable(),
+  itemId: z.string().nullable(),
   kind: approvalKindSchema,
   status: approvalStatusSchema,
-  command: z.string(),
+  requestMethod: z.string(),
+  reason: z.string().nullable(),
+  command: z.string().nullable(),
   scope: approvalScopeSchema.nullable(),
+  availableScopes: z.array(approvalScopeSchema).default(["once"]),
   note: z.string().nullable(),
   createdAt: z.string(),
   resolvedAt: z.string().nullable()
 });
 
-export type ApprovalRequest = z.infer<typeof approvalRequestSchema>;
+export type ApprovalPrompt = z.infer<typeof approvalPromptSchema>;
 
-export const artifactKindSchema = z.enum([
-  "summary",
-  "diff",
-  "status",
-  "commands",
-  "tests",
-  "error"
-]);
-
-export type ArtifactKind = z.infer<typeof artifactKindSchema>;
-
-export const runArtifactSchema = z.object({
-  id: z.string(),
-  runId: z.string(),
-  kind: artifactKindSchema,
-  content: z.string(),
+export const threadEventSchema = z.object({
+  id: z.number().int().positive().optional(),
+  threadId: z.string(),
+  sequence: z.number().int().nonnegative(),
+  type: threadEventTypeSchema,
+  title: z.string().nullable().default(null),
+  message: z.string().nullable().default(null),
   createdAt: z.string(),
-  updatedAt: z.string(),
-  metadata: z.record(z.string(), z.unknown()).default({})
+  data: z.record(z.string(), z.unknown()).default({})
 });
 
-export type RunArtifact = z.infer<typeof runArtifactSchema>;
+export type ThreadEvent = z.infer<typeof threadEventSchema>;
+
+export const threadSummarySchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  projectName: z.string().nullable(),
+  cwd: z.string(),
+  name: z.string().nullable(),
+  preview: z.string(),
+  status: threadStatusSchema,
+  archived: z.boolean(),
+  activeTurnId: z.string().nullable(),
+  lastTurnId: z.string().nullable(),
+  lastTurnStatus: turnStatusSchema.nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  lastMessageAt: z.string().nullable(),
+  lastEventSequence: z.number().int().nonnegative()
+});
+
+export type ThreadSummary = z.infer<typeof threadSummarySchema>;
+
+export const appServerConnectionStateSchema = z.object({
+  status: connectionStatusSchema,
+  startedAt: z.string().nullable(),
+  readyAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+  binaryPath: z.string(),
+  pid: z.number().int().nullable()
+});
+
+export type AppServerConnectionState = z.infer<typeof appServerConnectionStateSchema>;
+
+export const threadDetailSchema = threadSummarySchema.extend({
+  project: projectTargetSchema.nullable(),
+  turns: z.array(threadTurnSchema),
+  approvals: z.array(approvalPromptSchema),
+  events: z.array(threadEventSchema),
+  connection: appServerConnectionStateSchema
+});
+
+export type ThreadDetail = z.infer<typeof threadDetailSchema>;
 
 export const createProjectInputSchema = z.object({
   name: z.string().min(1),
-  repoPath: z.string().min(1),
+  cwd: z.string().min(1),
   defaultBranch: z.string().min(1).optional()
 });
 
 export type CreateProjectInput = z.infer<typeof createProjectInputSchema>;
 
-export const createRunInputSchema = z.object({
+export const createThreadInputSchema = z.object({
   projectId: z.string().min(1),
-  instruction: z.string().min(1),
-  baseBranch: z.string().min(1).optional(),
-  policyProfile: policyProfileSchema.default("operator"),
-  runChecks: runChecksSchema.default({ build: false, test: false }),
-  backend: runBackendSchema.default("responses_local")
+  input: z.string().min(1),
+  cwd: z.string().min(1).optional(),
+  approvalPolicy: approvalPolicySchema.default("on-request"),
+  sandboxMode: sandboxModeSchema.default("workspace-write")
 });
 
-export type CreateRunInput = z.infer<typeof createRunInputSchema>;
+export type CreateThreadInput = z.infer<typeof createThreadInputSchema>;
 
-export const runActionTypeSchema = z.enum([
-  "approve_once",
-  "approve_run",
-  "reject",
-  "stop",
-  "retry",
-  "commit"
-]);
-
-export type RunActionType = z.infer<typeof runActionTypeSchema>;
-
-export const runActionInputSchema = z.object({
-  type: runActionTypeSchema,
-  requestId: z.string().optional(),
-  scope: approvalScopeSchema.optional(),
-  note: z.string().optional()
+export const createThreadMessageInputSchema = z.object({
+  input: z.string().min(1),
+  approvalPolicy: approvalPolicySchema.optional(),
+  sandboxMode: sandboxModeSchema.optional()
 });
 
-export type RunActionInput = z.infer<typeof runActionInputSchema>;
+export type CreateThreadMessageInput = z.infer<typeof createThreadMessageInputSchema>;
+
+export const approvalDecisionInputSchema = z.object({
+  decision: z.enum(["approve", "reject"]),
+  scope: approvalScopeSchema.optional()
+});
+
+export type ApprovalDecisionInput = z.infer<typeof approvalDecisionInputSchema>;
 
 export const auditLogSchema = z.object({
   id: z.string(),
-  runId: z.string().nullable(),
+  threadId: z.string().nullable(),
   actor: z.string(),
   action: z.string(),
   detail: z.string(),
@@ -194,26 +300,3 @@ export const auditLogSchema = z.object({
 });
 
 export type AuditLog = z.infer<typeof auditLogSchema>;
-
-export type RuntimeRunContext = {
-  project: Project;
-  run: Run;
-  worktreePath: string;
-};
-
-export type ApprovalResolution = {
-  requestId: string;
-  approved: boolean;
-  scope: ApprovalScope;
-  note?: string;
-};
-
-export interface RuntimeAdapter {
-  readonly backend: RunBackend;
-  startRun(context: RuntimeRunContext): Promise<void>;
-  streamRun(runId: string): AsyncIterable<RunEvent>;
-  resolveApproval(runId: string, resolution: ApprovalResolution): Promise<void>;
-  stopRun(runId: string): Promise<void>;
-  retryRun(context: RuntimeRunContext): Promise<void>;
-  collectArtifacts(context: RuntimeRunContext): Promise<Partial<Record<ArtifactKind, string>>>;
-}

@@ -4,7 +4,13 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 
-import { artifactsTable, auditLogsTable, approvalsTable, projectsTable, runEventsTable, runsTable } from "./schema.js";
+import {
+  approvalPromptsTable,
+  projectsTable,
+  threadAuditLogsTable,
+  threadEventsTable,
+  threadsTable
+} from "./schema.js";
 
 export function createDatabase(databasePath: string) {
   fs.mkdirSync(path.dirname(databasePath), { recursive: true });
@@ -21,64 +27,58 @@ export function createDatabase(databasePath: string) {
       last_run_at TEXT
     );
 
-    CREATE TABLE IF NOT EXISTS runs (
+    CREATE TABLE IF NOT EXISTS threads (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
-      instruction TEXT NOT NULL,
-      base_branch TEXT,
-      branch_name TEXT,
-      backend TEXT NOT NULL,
-      policy_profile TEXT NOT NULL,
+      cwd TEXT NOT NULL,
+      name TEXT,
+      preview TEXT NOT NULL,
       status TEXT NOT NULL,
-      worktree_path TEXT,
-      final_summary TEXT,
-      checks_build INTEGER NOT NULL DEFAULT 0,
-      checks_test INTEGER NOT NULL DEFAULT 0,
+      archived INTEGER NOT NULL DEFAULT 0,
+      active_turn_id TEXT,
+      last_turn_id TEXT,
+      last_turn_status TEXT,
+      last_message_at TEXT,
+      source_tag TEXT NOT NULL DEFAULT 'web',
       last_event_sequence INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      started_at TEXT,
-      finished_at TEXT
+      updated_at TEXT NOT NULL
     );
 
-    CREATE TABLE IF NOT EXISTS run_events (
+    CREATE TABLE IF NOT EXISTS thread_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      run_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
       sequence INTEGER NOT NULL,
       type TEXT NOT NULL,
       title TEXT,
       message TEXT,
       data TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL,
-      UNIQUE(run_id, sequence)
+      UNIQUE(thread_id, sequence)
     );
 
-    CREATE TABLE IF NOT EXISTS approvals (
+    CREATE TABLE IF NOT EXISTS approval_prompts (
       id TEXT PRIMARY KEY,
-      run_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      turn_id TEXT,
+      item_id TEXT,
+      approval_id TEXT,
       kind TEXT NOT NULL,
+      request_method TEXT NOT NULL,
       status TEXT NOT NULL,
-      command TEXT NOT NULL,
+      reason TEXT,
+      command TEXT,
       scope TEXT,
+      available_scopes TEXT NOT NULL DEFAULT '[]',
       note TEXT,
+      raw_params TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL,
       resolved_at TEXT
     );
 
-    CREATE TABLE IF NOT EXISTS artifacts (
+    CREATE TABLE IF NOT EXISTS thread_audit_logs (
       id TEXT PRIMARY KEY,
-      run_id TEXT NOT NULL,
-      kind TEXT NOT NULL,
-      content TEXT NOT NULL,
-      metadata TEXT NOT NULL DEFAULT '{}',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      UNIQUE(run_id, kind)
-    );
-
-    CREATE TABLE IF NOT EXISTS audit_logs (
-      id TEXT PRIMARY KEY,
-      run_id TEXT,
+      thread_id TEXT,
       actor TEXT NOT NULL,
       action TEXT NOT NULL,
       detail TEXT NOT NULL,
@@ -89,11 +89,10 @@ export function createDatabase(databasePath: string) {
   const db = drizzle(connection, {
     schema: {
       projectsTable,
-      runsTable,
-      runEventsTable,
-      approvalsTable,
-      artifactsTable,
-      auditLogsTable
+      threadsTable,
+      threadEventsTable,
+      approvalPromptsTable,
+      threadAuditLogsTable
     }
   });
 

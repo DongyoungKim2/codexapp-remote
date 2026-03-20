@@ -12,29 +12,27 @@ export const projectsTable = sqliteTable("projects", {
   repoPathIndex: uniqueIndex("projects_repo_path_idx").on(table.repoPath)
 }));
 
-export const runsTable = sqliteTable("runs", {
+export const threadsTable = sqliteTable("threads", {
   id: text("id").primaryKey(),
   projectId: text("project_id").notNull(),
-  instruction: text("instruction").notNull(),
-  baseBranch: text("base_branch"),
-  branchName: text("branch_name"),
-  backend: text("backend").notNull(),
-  policyProfile: text("policy_profile").notNull(),
+  cwd: text("cwd").notNull(),
+  name: text("name"),
+  preview: text("preview").notNull(),
   status: text("status").notNull(),
-  worktreePath: text("worktree_path"),
-  finalSummary: text("final_summary"),
-  checksBuild: integer("checks_build").notNull().default(0),
-  checksTest: integer("checks_test").notNull().default(0),
+  archived: integer("archived").notNull().default(0),
+  activeTurnId: text("active_turn_id"),
+  lastTurnId: text("last_turn_id"),
+  lastTurnStatus: text("last_turn_status"),
+  lastMessageAt: text("last_message_at"),
+  sourceTag: text("source_tag").notNull().default("web"),
   lastEventSequence: integer("last_event_sequence").notNull().default(0),
   createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-  startedAt: text("started_at"),
-  finishedAt: text("finished_at")
+  updatedAt: text("updated_at").notNull()
 });
 
-export const runEventsTable = sqliteTable("run_events", {
+export const threadEventsTable = sqliteTable("thread_events", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  runId: text("run_id").notNull(),
+  threadId: text("thread_id").notNull(),
   sequence: integer("sequence").notNull(),
   type: text("type").notNull(),
   title: text("title"),
@@ -42,39 +40,33 @@ export const runEventsTable = sqliteTable("run_events", {
   data: text("data").notNull().default("{}"),
   createdAt: text("created_at").notNull()
 }, (table) => ({
-  runSequenceIndex: uniqueIndex("run_events_run_sequence_idx").on(table.runId, table.sequence)
+  threadSequenceIndex: uniqueIndex("thread_events_thread_sequence_idx").on(table.threadId, table.sequence)
 }));
 
-export const approvalsTable = sqliteTable("approvals", {
+export const approvalPromptsTable = sqliteTable("approval_prompts", {
   id: text("id").primaryKey(),
-  runId: text("run_id").notNull(),
+  threadId: text("thread_id").notNull(),
+  turnId: text("turn_id"),
+  itemId: text("item_id"),
+  approvalId: text("approval_id"),
   kind: text("kind").notNull(),
+  requestMethod: text("request_method").notNull(),
   status: text("status").notNull(),
-  command: text("command").notNull(),
+  reason: text("reason"),
+  command: text("command"),
   scope: text("scope"),
+  availableScopes: text("available_scopes").notNull().default("[]"),
   note: text("note"),
+  rawParams: text("raw_params").notNull().default("{}"),
   createdAt: text("created_at").notNull(),
   resolvedAt: text("resolved_at")
 });
 
-export const artifactsTable = sqliteTable("artifacts", {
+export const threadAuditLogsTable = sqliteTable("thread_audit_logs", {
   id: text("id").primaryKey(),
-  runId: text("run_id").notNull(),
-  kind: text("kind").notNull(),
-  content: text("content").notNull(),
-  metadata: text("metadata").notNull().default("{}"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull()
-}, (table) => ({
-  artifactByRunKind: uniqueIndex("artifacts_run_kind_idx").on(table.runId, table.kind)
-}));
-
-export const auditLogsTable = sqliteTable("audit_logs", {
-  id: text("id").primaryKey(),
-  runId: text("run_id"),
+  threadId: text("thread_id"),
   actor: text("actor").notNull(),
   action: text("action").notNull(),
   detail: text("detail").notNull(),
   createdAt: text("created_at").notNull()
 });
-
