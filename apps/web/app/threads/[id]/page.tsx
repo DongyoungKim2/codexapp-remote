@@ -13,19 +13,7 @@ export default async function ThreadPage({ params }: ThreadPageProps) {
   try {
     const thread = await getThreadDetail(id);
 
-    return (
-      <div className="stack">
-        <section className="card stack">
-          <p className="eyebrow">Project</p>
-          <h2>{thread.project?.name ?? "Unknown project"}</h2>
-          <div className="meta">
-            <span>{thread.project?.cwd ?? thread.cwd}</span>
-            <span>{thread.project?.defaultBranch ?? "No default branch"}</span>
-          </div>
-        </section>
-        <LiveThreadClient initialThread={thread} />
-      </div>
-    );
+    return <LiveThreadClient initialThread={thread} />;
   } catch {
     notFound();
   }

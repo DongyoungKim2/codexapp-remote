@@ -55,10 +55,11 @@ export class ThreadService {
     this.projectAccess.assertAllowedCwd(input.cwd);
     await this.projectAccess.assertGitRepo(input.cwd);
     const defaultBranch = await this.projectAccess.resolveDefaultBranch(input.cwd, input.defaultBranch ?? null);
-    const project = await this.store.createProject({
+    const project = await this.store.upsertProject({
       name: input.name,
       cwd: input.cwd,
-      defaultBranch
+      defaultBranch,
+      kind: "registered"
     });
 
     await this.store.addAuditLog({
@@ -75,6 +76,21 @@ export class ThreadService {
     threads: ThreadSummary[];
     connection: ReturnType<AppServerBridge["getConnectionState"]>;
   }> {
+    try {
+      const remoteThreads = await this.listRemoteThreads();
+      const synced = await Promise.all(remoteThreads.map((thread) => this.syncRemoteThread(thread, {
+        archived: false,
+        origin: "existing"
+      })));
+
+      return {
+        threads: synced.filter((thread) => !projectId || thread.projectId === projectId),
+        connection: this.appServer.getConnectionState()
+      };
+    } catch {
+      // Fall back to cached local state when the app-server is temporarily unavailable.
+    }
+
     return {
       threads: await this.store.listThreads(projectId),
       connection: this.appServer.getConnectionState()
@@ -85,6 +101,9 @@ export class ThreadService {
     const project = await this.store.getProject(input.projectId);
     if (!project) {
       throw new Error(`Project not found: ${input.projectId}`);
+    }
+    if (project.kind !== "registered") {
+      throw new Error("New threads can only start from registered projects.");
     }
 
     const cwd = input.cwd ?? project.cwd;
@@ -99,15 +118,11 @@ export class ThreadService {
       persistExtendedHistory: true
     });
 
-    const thread = await this.store.createThread({
-      id: started.thread.id,
+    const thread = await this.syncRemoteThread(started.thread, {
       projectId: project.id,
-      cwd: started.thread.cwd,
-      name: started.thread.name,
-      preview: started.thread.preview || input.input,
-      status: toLocalThreadStatus(started.thread.status, false),
-      createdAt: isoFromUnixSeconds(started.thread.createdAt),
-      updatedAt: isoFromUnixSeconds(started.thread.updatedAt)
+      origin: "web",
+      archived: false,
+      fallbackPreview: input.input
     });
 
     await this.store.touchProject(project.id);
@@ -138,10 +153,7 @@ export class ThreadService {
   }
 
   async addMessage(threadId: string, input: CreateThreadMessageInput, actor = "operator"): Promise<ThreadDetail> {
-    const thread = await this.store.getThread(threadId);
-    if (!thread) {
-      throw new Error(`Thread not found: ${threadId}`);
-    }
+    const thread = await this.ensureThreadImported(threadId);
 
     await this.appServer.startTurn({
       threadId,
@@ -161,10 +173,7 @@ export class ThreadService {
   }
 
   async interruptThread(threadId: string, actor = "operator"): Promise<ThreadDetail> {
-    const thread = await this.store.getThread(threadId);
-    if (!thread) {
-      throw new Error(`Thread not found: ${threadId}`);
-    }
+    const thread = await this.ensureThreadImported(threadId);
 
     if (!thread.activeTurnId) {
       throw new Error("Thread does not have an active turn.");
@@ -229,10 +238,7 @@ export class ThreadService {
   }
 
   async archiveThread(threadId: string, actor = "operator"): Promise<ThreadDetail> {
-    const thread = await this.store.getThread(threadId);
-    if (!thread) {
-      throw new Error(`Thread not found: ${threadId}`);
-    }
+    await this.ensureThreadImported(threadId);
 
     await this.appServer.archiveThread(threadId);
     await this.store.updateThread(threadId, {
@@ -254,32 +260,27 @@ export class ThreadService {
   }
 
   async getThreadDetail(threadId: string): Promise<ThreadDetail> {
-    const current = await this.store.getThread(threadId);
-    if (!current) {
+    const cached = await this.store.getThread(threadId);
+    const remote = await this.appServer.readThread(threadId, true).catch(() => null);
+    if (!remote && !cached) {
       throw new Error(`Thread not found: ${threadId}`);
     }
 
-    const [project, approvals, events, remote] = await Promise.all([
-      this.store.getProject(current.projectId),
-      this.store.listApprovals(threadId),
-      this.store.listEvents(threadId),
-      this.appServer.readThread(threadId, true).catch(() => null)
-    ]);
-
-    if (remote) {
-      await this.store.updateThread(threadId, {
-        cwd: remote.thread.cwd,
-        name: remote.thread.name,
-        preview: remote.thread.preview || current.preview,
-        status: toLocalThreadStatus(remote.thread.status, current.archived),
-        updatedAt: isoFromUnixSeconds(remote.thread.updatedAt)
-      });
-    }
-
-    const refreshed = await this.store.getThread(threadId);
+    const refreshed = remote
+      ? await this.syncRemoteThread(remote.thread, {
+          archived: cached?.archived ?? false,
+          fallbackPreview: cached?.preview ?? null
+        })
+      : cached;
     if (!refreshed) {
       throw new Error(`Thread not found after refresh: ${threadId}`);
     }
+
+    const [project, approvals, events] = await Promise.all([
+      this.store.getProject(refreshed.projectId),
+      this.store.listApprovals(threadId),
+      this.store.listEvents(threadId)
+    ]);
 
     const baseTurns = remote ? remote.thread.turns.map(mapRemoteTurn) : [];
     const turns = applyEventsToTurns(baseTurns, events);
@@ -292,6 +293,98 @@ export class ThreadService {
       events,
       connection: this.appServer.getConnectionState()
     };
+  }
+
+  private async listRemoteThreads(): Promise<AppServerThread[]> {
+    const threads: AppServerThread[] = [];
+    let cursor: string | null = null;
+    let pageCount = 0;
+
+    while (pageCount < 20) {
+      const response = await this.appServer.listThreads({
+        limit: 100,
+        archived: false,
+        cursor
+      });
+      threads.push(...response.data);
+      pageCount += 1;
+
+      if (!response.nextCursor || response.nextCursor === cursor) {
+        break;
+      }
+
+      cursor = response.nextCursor;
+    }
+
+    return dedupeThreadsById(threads);
+  }
+
+  private async ensureThreadImported(threadId: string): Promise<ThreadSummary> {
+    const current = await this.store.getThread(threadId);
+    if (current) {
+      return current;
+    }
+
+    const remote = await this.appServer.readThread(threadId, false).catch(() => null);
+    if (!remote) {
+      throw new Error(`Thread not found: ${threadId}`);
+    }
+
+    return this.syncRemoteThread(remote.thread, {
+      origin: "existing",
+      archived: false
+    });
+  }
+
+  private async syncRemoteThread(
+    remote: AppServerThread,
+    options: {
+      projectId?: string;
+      origin?: "web" | "existing";
+      archived?: boolean;
+      fallbackPreview?: string | null;
+    } = {}
+  ): Promise<ThreadSummary> {
+    const current = await this.store.getThread(remote.id);
+    const project = options.projectId
+      ? await this.store.getProject(options.projectId)
+      : await this.resolveProjectForThread(remote);
+
+    if (!project) {
+      throw new Error(`Project not found while syncing thread ${remote.id}`);
+    }
+
+    const archived = options.archived ?? current?.archived ?? false;
+    return this.store.upsertThread({
+      id: remote.id,
+      projectId: project.id,
+      cwd: remote.cwd,
+      name: remote.name,
+      preview: remote.preview || options.fallbackPreview || current?.preview || remote.name || remote.cwd,
+      status: toLocalThreadStatus(remote.status, archived),
+      archived,
+      origin: current?.origin === "web" ? "web" : (options.origin ?? current?.origin ?? "existing"),
+      createdAt: isoFromUnixSeconds(remote.createdAt),
+      updatedAt: isoFromUnixSeconds(remote.updatedAt),
+      activeTurnId: current?.activeTurnId ?? null,
+      lastTurnId: current?.lastTurnId ?? null,
+      lastTurnStatus: current?.lastTurnStatus ?? null,
+      lastMessageAt: current?.lastMessageAt ?? null
+    });
+  }
+
+  private async resolveProjectForThread(remote: AppServerThread) {
+    const matched = await this.store.getProjectByCwd(remote.cwd);
+    if (matched) {
+      return matched;
+    }
+
+    return this.store.upsertProject({
+      name: deriveDiscoveredProjectName(remote),
+      cwd: remote.cwd,
+      defaultBranch: null,
+      kind: "discovered"
+    });
   }
 
   private async handleAppServerEvent(event: AppServerEvent) {
@@ -312,24 +405,15 @@ export class ThreadService {
   private async handleNotification(notification: AppServerNotification): Promise<void> {
     switch (notification.method) {
       case "thread/started": {
-        const existing = await this.store.getThread(notification.params.thread.id);
-        if (existing) {
-          await this.store.updateThread(notification.params.thread.id, {
-            cwd: notification.params.thread.cwd,
-            name: notification.params.thread.name,
-            preview: notification.params.thread.preview || existing.preview,
-            status: toLocalThreadStatus(notification.params.thread.status, existing.archived),
-            updatedAt: isoFromUnixSeconds(notification.params.thread.updatedAt)
-          });
-        }
+        await this.syncRemoteThread(notification.params.thread, {
+          archived: false,
+          origin: "existing"
+        });
         return;
       }
 
       case "thread/status/changed": {
-        const current = await this.store.getThread(notification.params.threadId);
-        if (!current) {
-          return;
-        }
+        const current = await this.ensureThreadImported(notification.params.threadId);
 
         const status = toLocalThreadStatus(notification.params.status, current.archived);
         await this.store.updateThread(notification.params.threadId, { status });
@@ -343,10 +427,7 @@ export class ThreadService {
       }
 
       case "thread/archived": {
-        const current = await this.store.getThread(notification.params.threadId);
-        if (!current) {
-          return;
-        }
+        await this.ensureThreadImported(notification.params.threadId);
 
         await this.store.updateThread(notification.params.threadId, {
           archived: true,
@@ -359,10 +440,7 @@ export class ThreadService {
       }
 
       case "thread/unarchived": {
-        const current = await this.store.getThread(notification.params.threadId);
-        if (!current) {
-          return;
-        }
+        await this.ensureThreadImported(notification.params.threadId);
 
         await this.store.updateThread(notification.params.threadId, {
           archived: false,
@@ -375,10 +453,7 @@ export class ThreadService {
       }
 
       case "thread/name/updated": {
-        const current = await this.store.getThread(notification.params.threadId);
-        if (!current) {
-          return;
-        }
+        await this.ensureThreadImported(notification.params.threadId);
 
         await this.store.updateThread(notification.params.threadId, {
           name: notification.params.name
@@ -393,6 +468,7 @@ export class ThreadService {
       }
 
       case "turn/started": {
+        await this.ensureThreadImported(notification.params.threadId);
         await this.store.updateThread(notification.params.threadId, {
           status: "active",
           activeTurnId: notification.params.turn.id,
@@ -409,6 +485,7 @@ export class ThreadService {
       }
 
       case "turn/completed": {
+        await this.ensureThreadImported(notification.params.threadId);
         const turnStatus = toLocalTurnStatus(notification.params.turn.status);
         await this.store.updateThread(notification.params.threadId, {
           activeTurnId: null,
@@ -431,16 +508,19 @@ export class ThreadService {
       }
 
       case "item/started": {
+        await this.ensureThreadImported(notification.params.threadId);
         await this.handleItemEvent(notification.params.threadId, notification.params.turnId, notification.params.item, "item.started");
         return;
       }
 
       case "item/completed": {
+        await this.ensureThreadImported(notification.params.threadId);
         await this.handleItemCompleted(notification.params.threadId, notification.params.turnId, notification.params.item);
         return;
       }
 
       case "item/agentMessage/delta": {
+        await this.ensureThreadImported(notification.params.threadId);
         await this.events.publish(notification.params.threadId, "message.delta", {
           data: {
             turnId: notification.params.turnId,
@@ -452,6 +532,7 @@ export class ThreadService {
       }
 
       case "item/plan/delta": {
+        await this.ensureThreadImported(notification.params.threadId);
         await this.events.publish(notification.params.threadId, "plan.delta", {
           data: {
             turnId: notification.params.turnId,
@@ -463,6 +544,7 @@ export class ThreadService {
       }
 
       case "item/commandExecution/outputDelta": {
+        await this.ensureThreadImported(notification.params.threadId);
         await this.events.publish(notification.params.threadId, "command.output.delta", {
           data: {
             turnId: notification.params.turnId,
@@ -474,6 +556,7 @@ export class ThreadService {
       }
 
       case "item/fileChange/outputDelta": {
+        await this.ensureThreadImported(notification.params.threadId);
         await this.events.publish(notification.params.threadId, "file.output.delta", {
           data: {
             turnId: notification.params.turnId,
@@ -493,6 +576,7 @@ export class ThreadService {
           return;
         }
 
+        await this.ensureThreadImported(notification.params.threadId);
         await this.events.publish(notification.params.threadId, "thread.error", {
           title: "Thread error",
           message: notification.params.message ?? "Unknown app-server error"
@@ -553,6 +637,7 @@ export class ThreadService {
     switch (request.method) {
       case "item/commandExecution/requestApproval": {
         const params = request.params as AppServerCommandExecutionRequestApprovalParams;
+        await this.ensureThreadImported(params.threadId);
         const availableScopes = extractCommandScopes(params);
         const approval = await this.store.createApproval({
           id: normalizeRequestId(request.id),
@@ -580,6 +665,7 @@ export class ThreadService {
 
       case "item/fileChange/requestApproval": {
         const params = request.params as AppServerFileChangeRequestApprovalParams;
+        await this.ensureThreadImported(params.threadId);
         const approval = await this.store.createApproval({
           id: normalizeRequestId(request.id),
           threadId: params.threadId,
@@ -606,6 +692,7 @@ export class ThreadService {
 
       case "item/permissions/requestApproval": {
         const params = request.params as AppServerPermissionsRequestApprovalParams;
+        await this.ensureThreadImported(params.threadId);
         const approval = await this.store.createApproval({
           id: normalizeRequestId(request.id),
           threadId: params.threadId,
@@ -638,6 +725,27 @@ export class ThreadService {
   private async getApprovalRawParams(approvalId: string): Promise<Record<string, unknown>> {
     return this.store.getApprovalRawParams(approvalId);
   }
+}
+
+function dedupeThreadsById(threads: AppServerThread[]): AppServerThread[] {
+  const seen = new Set<string>();
+  return threads.filter((thread) => {
+    if (seen.has(thread.id)) {
+      return false;
+    }
+    seen.add(thread.id);
+    return true;
+  });
+}
+
+function deriveDiscoveredProjectName(thread: AppServerThread): string {
+  const name = thread.name?.trim();
+  if (name) {
+    return name;
+  }
+
+  const basename = thread.cwd.split("/").filter(Boolean).pop();
+  return basename || thread.cwd;
 }
 
 function applyEventsToTurns(baseTurns: ThreadTurn[], events: ThreadEvent[]): ThreadTurn[] {

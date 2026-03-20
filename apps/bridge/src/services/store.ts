@@ -1,13 +1,18 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import { and, asc, desc, eq, gt } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 
 import type {
   ApprovalPrompt,
+  ProjectKind,
   ApprovalScope,
   ApprovalStatus,
   AuditLog,
   ProjectTarget,
   ThreadEvent,
+  ThreadOrigin,
   ThreadStatus,
   ThreadSummary,
   TurnStatus
@@ -32,17 +37,19 @@ type CreateThreadArgs = {
   preview: string;
   status: ThreadStatus;
   archived?: boolean;
-  sourceTag?: string;
+  origin?: ThreadOrigin;
   createdAt: string;
   updatedAt: string;
 };
 
 type ThreadPatch = Partial<{
+  projectId: string;
   cwd: string;
   name: string | null;
   preview: string;
   status: ThreadStatus;
   archived: boolean;
+  origin: ThreadOrigin;
   activeTurnId: string | null;
   lastTurnId: string | null;
   lastTurnStatus: TurnStatus | null;
@@ -70,16 +77,26 @@ export class Store {
     return row ? mapProject(row) : null;
   }
 
+  async getProjectByCwd(cwd: string): Promise<ProjectTarget | null> {
+    const normalizedCwd = normalizeStoredPath(cwd);
+    const rows = this.db.select().from(projectsTable).all();
+    const match = rows.find((row) => normalizeStoredPath(row.repoPath) === normalizedCwd);
+    return match ? mapProject(match) : null;
+  }
+
   async createProject(input: {
     name: string;
     cwd: string;
     defaultBranch: string | null;
+    kind?: ProjectKind;
   }): Promise<ProjectTarget> {
     const createdAt = nowIso();
+    const normalizedCwd = normalizeStoredPath(input.cwd);
     const record = {
       id: newId("project"),
       name: input.name,
-      repoPath: input.cwd,
+      kind: input.kind ?? "registered",
+      repoPath: normalizedCwd,
       defaultBranch: input.defaultBranch,
       createdAt,
       updatedAt: createdAt,
@@ -88,6 +105,39 @@ export class Store {
 
     this.db.insert(projectsTable).values(record).run();
     return mapProject(record);
+  }
+
+  async upsertProject(input: {
+    name: string;
+    cwd: string;
+    defaultBranch: string | null;
+    kind: ProjectKind;
+  }): Promise<ProjectTarget> {
+    const existing = await this.getProjectByCwd(input.cwd);
+    if (!existing) {
+      return this.createProject(input);
+    }
+
+    const nextKind: ProjectKind = existing.kind === "registered" ? "registered" : input.kind;
+    const updatedAt = nowIso();
+    this.db
+      .update(projectsTable)
+      .set({
+        name: input.name,
+        kind: nextKind,
+        repoPath: normalizeStoredPath(input.cwd),
+        defaultBranch: input.defaultBranch,
+        updatedAt
+      })
+      .where(eq(projectsTable.id, existing.id))
+      .run();
+
+    const next = await this.getProject(existing.id);
+    if (!next) {
+      throw new Error(`Project not found after update: ${existing.id}`);
+    }
+
+    return next;
   }
 
   async touchProject(projectId: string): Promise<void> {
@@ -100,10 +150,10 @@ export class Store {
   }
 
   async listThreads(projectId?: string): Promise<ThreadSummary[]> {
-    const query = this.db.select().from(threadsTable);
-    const rows = (projectId
-      ? query.where(eq(threadsTable.projectId, projectId))
-      : query)
+    const rows = this.db.select().from(threadsTable)
+      .where(projectId
+        ? and(eq(threadsTable.projectId, projectId), eq(threadsTable.archived, 0))
+        : eq(threadsTable.archived, 0))
       .orderBy(desc(threadsTable.updatedAt))
       .all();
 
@@ -126,7 +176,7 @@ export class Store {
     const record = {
       id: args.id,
       projectId: args.projectId,
-      cwd: args.cwd,
+      cwd: normalizeStoredPath(args.cwd),
       name: args.name,
       preview: args.preview,
       status: args.status,
@@ -135,7 +185,7 @@ export class Store {
       lastTurnId: null,
       lastTurnStatus: null,
       lastMessageAt: null,
-      sourceTag: args.sourceTag ?? "web",
+      sourceTag: args.origin ?? "web",
       lastEventSequence: 0,
       createdAt: args.createdAt,
       updatedAt: args.updatedAt
@@ -144,6 +194,35 @@ export class Store {
     this.db.insert(threadsTable).values(record).run();
     const project = await this.getProject(args.projectId);
     return mapThread(record, project?.name ?? null);
+  }
+
+  async upsertThread(args: CreateThreadArgs & {
+    activeTurnId?: string | null;
+    lastTurnId?: string | null;
+    lastTurnStatus?: TurnStatus | null;
+    lastMessageAt?: string | null;
+    lastEventSequence?: number;
+  }): Promise<ThreadSummary> {
+    const current = this.db.select().from(threadsTable).where(eq(threadsTable.id, args.id)).get();
+    if (!current) {
+      return this.createThread(args);
+    }
+
+    return this.updateThread(args.id, {
+      projectId: args.projectId,
+      cwd: args.cwd,
+      name: args.name,
+      preview: args.preview,
+      status: args.status,
+      archived: args.archived ?? false,
+      origin: current.sourceTag === "web" ? "web" : (args.origin ?? "existing"),
+      activeTurnId: args.activeTurnId ?? current.activeTurnId,
+      lastTurnId: args.lastTurnId ?? current.lastTurnId,
+      lastTurnStatus: args.lastTurnStatus ?? current.lastTurnStatus as TurnStatus | null,
+      lastMessageAt: args.lastMessageAt ?? current.lastMessageAt,
+      lastEventSequence: args.lastEventSequence ?? current.lastEventSequence,
+      updatedAt: args.updatedAt
+    });
   }
 
   async updateThread(threadId: string, patch: ThreadPatch): Promise<ThreadSummary> {
@@ -155,11 +234,13 @@ export class Store {
     this.db
       .update(threadsTable)
       .set({
-        cwd: "cwd" in patch ? patch.cwd ?? current.cwd : current.cwd,
+        projectId: patch.projectId ?? current.projectId,
+        cwd: "cwd" in patch ? normalizeStoredPath(patch.cwd ?? current.cwd) : current.cwd,
         name: "name" in patch ? patch.name ?? null : current.name,
         preview: "preview" in patch ? patch.preview ?? current.preview : current.preview,
         status: "status" in patch ? patch.status ?? current.status : current.status,
         archived: patch.archived === undefined ? current.archived : patch.archived ? 1 : 0,
+        sourceTag: patch.origin ?? current.sourceTag,
         activeTurnId: "activeTurnId" in patch ? patch.activeTurnId ?? null : current.activeTurnId,
         lastTurnId: "lastTurnId" in patch ? patch.lastTurnId ?? null : current.lastTurnId,
         lastTurnStatus: "lastTurnStatus" in patch ? patch.lastTurnStatus ?? null : current.lastTurnStatus,
@@ -365,6 +446,7 @@ function mapProject(row: typeof projectsTable.$inferSelect): ProjectTarget {
   return {
     id: row.id,
     name: row.name,
+    kind: row.kind as ProjectKind,
     cwd: row.repoPath,
     defaultBranch: row.defaultBranch,
     createdAt: row.createdAt,
@@ -378,6 +460,7 @@ function mapThread(row: typeof threadsTable.$inferSelect, projectName: string | 
     id: row.id,
     projectId: row.projectId,
     projectName,
+    origin: row.sourceTag === "web" ? "web" : "existing",
     cwd: row.cwd,
     name: row.name,
     preview: row.preview,
@@ -410,4 +493,12 @@ function mapApproval(row: typeof approvalPromptsTable.$inferSelect): ApprovalPro
     createdAt: row.createdAt,
     resolvedAt: row.resolvedAt
   };
+}
+
+function normalizeStoredPath(value: string): string {
+  try {
+    return fs.realpathSync(value);
+  } catch {
+    return path.resolve(value);
+  }
 }

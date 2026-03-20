@@ -230,6 +230,12 @@ export type AppServerThreadReadResponse = {
   thread: AppServerThread;
 };
 
+export type AppServerThreadListParams = {
+  limit?: number;
+  archived?: boolean;
+  cursor?: string | null;
+};
+
 export type AppServerThreadListResponse = {
   data: AppServerThread[];
   nextCursor: string | null;

@@ -20,6 +20,7 @@ export function createDatabase(databasePath: string) {
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'registered',
       repo_path TEXT NOT NULL UNIQUE,
       default_branch TEXT,
       created_at TEXT NOT NULL,
@@ -86,6 +87,8 @@ export function createDatabase(databasePath: string) {
     );
   `);
 
+  ensureColumn(connection, "projects", "kind", "TEXT NOT NULL DEFAULT 'registered'");
+
   const db = drizzle(connection, {
     schema: {
       projectsTable,
@@ -97,4 +100,13 @@ export function createDatabase(databasePath: string) {
   });
 
   return { connection, db };
+}
+
+function ensureColumn(connection: Database.Database, tableName: string, columnName: string, definition: string) {
+  const columns = connection.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
+  if (columns.some((column) => column.name === columnName)) {
+    return;
+  }
+
+  connection.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`);
 }

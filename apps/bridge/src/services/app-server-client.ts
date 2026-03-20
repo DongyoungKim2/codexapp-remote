@@ -9,6 +9,7 @@ import type {
   AppServerInitializeResponse,
   AppServerNotification,
   AppServerServerRequest,
+  AppServerThreadListParams,
   AppServerThreadListResponse,
   AppServerThreadReadResponse,
   AppServerThreadStartParams,
@@ -49,7 +50,7 @@ export interface AppServerBridge {
   getConnectionState(): AppServerConnectionState;
   startThread(params: AppServerThreadStartParams): Promise<AppServerThreadStartResponse>;
   readThread(threadId: string, includeTurns: boolean): Promise<AppServerThreadReadResponse>;
-  listThreads(): Promise<AppServerThreadListResponse>;
+  listThreads(params?: AppServerThreadListParams): Promise<AppServerThreadListResponse>;
   startTurn(params: AppServerTurnStartParams): Promise<AppServerTurnStartResponse>;
   interruptTurn(params: AppServerTurnInterruptParams): Promise<void>;
   archiveThread(threadId: string): Promise<void>;
@@ -107,10 +108,11 @@ export class AppServerClient implements AppServerBridge {
     });
   }
 
-  async listThreads(): Promise<AppServerThreadListResponse> {
+  async listThreads(params: AppServerThreadListParams = {}): Promise<AppServerThreadListResponse> {
     return this.sendRequest<AppServerThreadListResponse>("thread/list", {
-      limit: 100,
-      archived: false
+      limit: params.limit ?? 100,
+      archived: params.archived ?? false,
+      cursor: params.cursor ?? null
     });
   }
 

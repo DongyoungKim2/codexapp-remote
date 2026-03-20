@@ -10,20 +10,25 @@ export default async function NewThreadPage({ searchParams }: NewThreadPageProps
     listProjects(),
     searchParams
   ]);
+  const registeredProjects = projects.filter((project) => project.kind === "registered");
 
   return (
-    <section className="card stack">
-      <div>
+    <section className="section-card stack-lg">
+      <div className="stack">
         <p className="eyebrow">Start</p>
-        <h2>Create a web-owned thread</h2>
-        <p className="empty">
-          This starts a fresh thread on the Mac mini&apos;s local Codex runtime, then opens the live chat view so you can watch deltas and approvals in real time.
+        <h1 className="page-title">Create a new thread</h1>
+        <p className="muted-text">
+          New web-owned threads can start only from registered workspaces. Existing discovered workspaces still appear on the home screen for read and resume.
         </p>
       </div>
-      <ThreadForm
-        projects={projects}
-        {...(params.projectId ? { initialProjectId: params.projectId } : {})}
-      />
+      {registeredProjects.length ? (
+        <ThreadForm
+          projects={registeredProjects}
+          {...(params.projectId ? { initialProjectId: params.projectId } : {})}
+        />
+      ) : (
+        <p className="empty-state">Register a workspace from the home screen before starting a fresh thread.</p>
+      )}
     </section>
   );
 }

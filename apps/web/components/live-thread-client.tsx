@@ -14,7 +14,6 @@ import {
 } from "@codex-remote/shared";
 
 import { startTransition, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 
 import {
   archiveThread,
@@ -24,12 +23,31 @@ import {
   sendThreadMessage
 } from "../lib/api";
 
+const EVENT_TYPES = [
+  "thread.created",
+  "thread.updated",
+  "thread.archived",
+  "thread.status.changed",
+  "turn.started",
+  "turn.completed",
+  "turn.interrupted",
+  "turn.failed",
+  "item.started",
+  "item.completed",
+  "message.delta",
+  "plan.delta",
+  "command.output.delta",
+  "file.output.delta",
+  "approval.requested",
+  "approval.resolved",
+  "thread.error"
+] as const;
+
 type LiveThreadClientProps = {
   initialThread: ThreadDetail;
 };
 
 export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
-  const router = useRouter();
   const [thread, setThread] = useState(initialThread);
   const [composer, setComposer] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -38,28 +56,41 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
 
   useEffect(() => {
     setThread(initialThread);
+    setError(null);
   }, [initialThread]);
 
   useEffect(() => {
     const source = new EventSource(eventStreamUrl(thread.id));
-    source.onmessage = (messageEvent) => {
-      const parsed = JSON.parse(messageEvent.data) as ThreadEvent;
-      setThread((current) => applyEvent(current, parsed));
-    };
+    const listeners = EVENT_TYPES.map((eventType) => {
+      const listener = (messageEvent: MessageEvent<string>) => {
+        const parsed = JSON.parse(messageEvent.data) as ThreadEvent;
+        setThread((current) => applyEvent(current, parsed));
+      };
+      source.addEventListener(eventType, listener as EventListener);
+      return {
+        eventType,
+        listener
+      };
+    });
+
     source.onerror = () => {
       setError("Live stream disconnected. Refresh to reconnect.");
       source.close();
     };
 
     return () => {
+      for (const entry of listeners) {
+        source.removeEventListener(entry.eventType, entry.listener as EventListener);
+      }
       source.close();
     };
   }, [thread.id]);
 
   const pendingApprovals = thread.approvals.filter((approval) => approval.status === "pending");
+  const composerDisabled = pendingAction !== null || thread.archived || thread.connection.status !== "ready";
 
   async function submitMessage() {
-    if (!composer.trim()) {
+    if (!composer.trim() || composerDisabled) {
       return;
     }
 
@@ -82,6 +113,10 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
   }
 
   async function performInterrupt() {
+    if (!thread.activeTurnId) {
+      return;
+    }
+
     setPendingAction("interrupt");
     setError(null);
 
@@ -105,7 +140,6 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
       try {
         const next = await archiveThread(thread.id);
         setThread(next);
-        router.refresh();
       } catch (actionError) {
         setError(actionError instanceof Error ? actionError.message : "Failed to archive thread");
       } finally {
@@ -134,21 +168,17 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
   }
 
   return (
-    <div className="stack">
-      <section className="card stack">
-        <div className="meta">
-          <span className={`pill ${thread.status}`}>{thread.status}</span>
-          <span className={`pill connection ${thread.connection.status}`}>{thread.connection.status}</span>
-          <span className="pill">{thread.project?.name ?? "Unknown project"}</span>
+    <div className="thread-screen">
+      <header className="thread-header">
+        <a className="button subtle" href="/">
+          Back
+        </a>
+        <div className="thread-header-copy">
+          <p className="eyebrow">Thread</p>
+          <h1>{thread.name ?? thread.preview ?? "Untitled thread"}</h1>
+          <p className="muted-text">{thread.project?.name ?? "Discovered workspace"}</p>
         </div>
-
-        <div>
-          <p className="eyebrow">Workspace</p>
-          <h2>{thread.name ?? thread.preview ?? "New thread"}</h2>
-          <p className="empty">{thread.cwd}</p>
-        </div>
-
-        <div className="actions">
+        <div className="header-actions">
           <button
             className="button subtle"
             type="button"
@@ -166,131 +196,192 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
             Archive
           </button>
         </div>
+      </header>
 
+      <section className="section-card stack">
+        <div className="meta-row">
+          <span className={`pill ${thread.status}`}>{thread.status}</span>
+          <span className={`pill connection ${thread.connection.status}`}>{thread.connection.status}</span>
+          <span className="pill">{thread.origin === "web" ? "Web" : "Existing"}</span>
+          <span className="pill subtle-pill">{thread.project?.kind ?? "discovered"}</span>
+        </div>
+        <p className="path-text">{thread.cwd}</p>
+        <div className="meta-row">
+          <span>{thread.project?.defaultBranch ?? "No default branch"}</span>
+          <span>{formatTimestamp(thread.updatedAt)}</span>
+        </div>
         {error ? <p className="inline-error">{error}</p> : null}
       </section>
 
       {pendingApprovals.length ? (
-        <section className="card stack">
-          <div>
-            <p className="eyebrow">Approvals</p>
-            <h2>Action required</h2>
+        <section className="section-card stack">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Approvals</p>
+              <h2>Action required</h2>
+            </div>
+            <span className="muted-text">{pendingApprovals.length} pending</span>
           </div>
-          <div className="list">
+          <div className="approval-stack">
             {pendingApprovals.map((approval) => (
-              <div key={approval.id} className="list-item">
-                <strong>{approval.command ?? approval.reason ?? "Approval required"}</strong>
-                <p className="empty">{approval.reason ?? approval.requestMethod}</p>
-                <div className="field">
-                  <label htmlFor={`approval-scope-${approval.id}`}>Scope</label>
-                  <select
-                    id={`approval-scope-${approval.id}`}
-                    value={approvalScopes[approval.id] ?? approval.availableScopes[0]}
-                    onChange={(event) => {
-                      setApprovalScopes((current) => ({
-                        ...current,
-                        [approval.id]: event.target.value as ApprovalScope
-                      }));
-                    }}
-                  >
-                    {approval.availableScopes.map((scope) => (
-                      <option key={scope} value={scope}>
-                        {scope}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="actions">
-                  <button
-                    className="button primary"
-                    type="button"
-                    onClick={() => performApproval(approval, "approve")}
-                    disabled={pendingAction !== null}
-                  >
-                    Approve
-                  </button>
-                  <button
-                    className="button danger"
-                    type="button"
-                    onClick={() => performApproval(approval, "reject")}
-                    disabled={pendingAction !== null}
-                  >
-                    Reject
-                  </button>
-                </div>
-              </div>
+              <ApprovalCard
+                key={`pending-${approval.id}`}
+                approval={approval}
+                pendingAction={pendingAction}
+                selectedScope={approvalScopes[approval.id] ?? approval.availableScopes[0] ?? "once"}
+                onScopeChange={(scope) => {
+                  setApprovalScopes((current) => ({
+                    ...current,
+                    [approval.id]: scope
+                  }));
+                }}
+                onDecision={performApproval}
+              />
             ))}
           </div>
         </section>
       ) : null}
 
-      <section className="card stack">
-        <div>
-          <p className="eyebrow">Conversation</p>
-          <h2>Thread</h2>
-        </div>
-
-        <div className="thread-stack">
-          {thread.turns.length ? (
-            thread.turns.map((turn) => (
-              <article key={turn.id} className="turn-card">
-                <div className="meta">
+      <section className="timeline">
+        {thread.turns.length ? (
+          thread.turns.map((turn) => {
+            const turnApprovals = pendingApprovals.filter((approval) => approval.turnId === turn.id);
+            return (
+              <article key={turn.id} className="turn-section">
+                <div className="turn-meta">
                   <span className={`pill ${turn.status}`}>{turn.status}</span>
-                  <span>{turn.id}</span>
+                  <span className="muted-text">{turn.id}</span>
                 </div>
-                <div className="stack">
+                <div className="turn-items">
                   {turn.items.map((item) => (
                     <ThreadItemView key={item.id} item={item} />
                   ))}
                 </div>
+                {turnApprovals.length ? (
+                  <div className="approval-stack">
+                    {turnApprovals.map((approval) => (
+                      <ApprovalCard
+                        key={approval.id}
+                        approval={approval}
+                        pendingAction={pendingAction}
+                        selectedScope={approvalScopes[approval.id] ?? approval.availableScopes[0] ?? "once"}
+                        onScopeChange={(scope) => {
+                          setApprovalScopes((current) => ({
+                            ...current,
+                            [approval.id]: scope
+                          }));
+                        }}
+                        onDecision={performApproval}
+                      />
+                    ))}
+                  </div>
+                ) : null}
               </article>
-            ))
-          ) : (
-            <p className="empty">The thread will populate as soon as Codex starts responding.</p>
-          )}
-        </div>
+            );
+          })
+        ) : (
+          <section className="section-card">
+            <p className="empty-state">The thread will fill in as soon as Codex sends new turns.</p>
+          </section>
+        )}
+      </section>
 
-        <form
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submitMessage();
-          }}
-        >
-          <div className="field">
-            <label htmlFor="follow-up">Follow-up message</label>
-            <textarea
-              id="follow-up"
-              value={composer}
-              onChange={(event) => setComposer(event.target.value)}
-              placeholder="Ask a follow-up, steer the agent, or request a summary."
-            />
+      <details className="section-card disclosure-card">
+        <summary>
+          <div>
+            <p className="eyebrow">Debug</p>
+            <h2>Raw event stream</h2>
           </div>
-          <button className="button primary" type="submit" disabled={pendingAction !== null || !composer.trim()}>
-            Send
-          </button>
-        </form>
-      </section>
+          <span className="muted-text">{thread.events.length} events</span>
+        </summary>
+        <ul className="event-log">
+          {thread.events.map((event) => (
+            <li key={event.sequence} className="event">
+              <strong>{event.type}</strong>
+              <span className="meta-row">
+                <span>{event.createdAt}</span>
+                <span>#{event.sequence}</span>
+              </span>
+              {event.title ? <p>{event.title}</p> : null}
+              {event.message ? <p>{event.message}</p> : null}
+              <pre>{JSON.stringify(event.data, null, 2)}</pre>
+            </li>
+          ))}
+        </ul>
+      </details>
 
-      <section className="card stack">
-        <details className="debug-panel">
-          <summary>Debug stream</summary>
-          <ul className="event-log">
-            {thread.events.map((event) => (
-              <li key={event.sequence} className="event">
-                <strong>{event.type}</strong>
-                <span className="meta">
-                  <span>{event.createdAt}</span>
-                  <span>#{event.sequence}</span>
-                </span>
-                {event.title ? <p>{event.title}</p> : null}
-                {event.message ? <p>{event.message}</p> : null}
-                <pre>{JSON.stringify(event.data, null, 2)}</pre>
-              </li>
-            ))}
-          </ul>
-        </details>
-      </section>
+      <form
+        className="composer-bar"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submitMessage();
+        }}
+      >
+        <label className="composer-field" htmlFor="follow-up">
+          <span className="composer-label">Follow-up</span>
+          <textarea
+            id="follow-up"
+            value={composer}
+            onChange={(event) => setComposer(event.target.value)}
+            placeholder={thread.archived ? "Archived threads cannot accept new messages." : "Continue the conversation or steer the agent."}
+            disabled={composerDisabled}
+          />
+        </label>
+        <button className="button primary composer-send" type="submit" disabled={composerDisabled || !composer.trim()}>
+          {pendingAction === "message" ? "Sending..." : "Send"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function ApprovalCard(props: {
+  approval: ApprovalPrompt;
+  pendingAction: string | null;
+  selectedScope: ApprovalScope;
+  onScopeChange: (scope: ApprovalScope) => void;
+  onDecision: (approval: ApprovalPrompt, decision: "approve" | "reject") => void;
+}) {
+  const { approval, pendingAction, selectedScope, onScopeChange, onDecision } = props;
+
+  return (
+    <div className="approval-card">
+      <div className="stack-xs">
+        <strong>{approval.command ?? approval.reason ?? "Approval required"}</strong>
+        <p className="card-copy">{approval.reason ?? approval.requestMethod}</p>
+      </div>
+      <div className="field">
+        <label htmlFor={`approval-scope-${approval.id}`}>Scope</label>
+        <select
+          id={`approval-scope-${approval.id}`}
+          value={selectedScope}
+          onChange={(event) => onScopeChange(event.target.value as ApprovalScope)}
+        >
+          {approval.availableScopes.map((scope) => (
+            <option key={scope} value={scope}>
+              {scope}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="actions">
+        <button
+          className="button primary"
+          type="button"
+          onClick={() => onDecision(approval, "approve")}
+          disabled={pendingAction !== null}
+        >
+          Approve
+        </button>
+        <button
+          className="button danger"
+          type="button"
+          onClick={() => onDecision(approval, "reject")}
+          disabled={pendingAction !== null}
+        >
+          Reject
+        </button>
+      </div>
     </div>
   );
 }
@@ -299,7 +390,7 @@ function ThreadItemView({ item }: { item: ThreadItem }) {
   switch (item.type) {
     case "user_message":
       return (
-        <div className="thread-item user">
+        <div className="thread-bubble user">
           <span className="thread-label">You</span>
           <p>{item.text}</p>
         </div>
@@ -307,7 +398,7 @@ function ThreadItemView({ item }: { item: ThreadItem }) {
 
     case "agent_message":
       return (
-        <div className="thread-item agent">
+        <div className="thread-bubble agent">
           <span className="thread-label">Codex</span>
           <p>{item.text || "Streaming..."}</p>
         </div>
@@ -315,7 +406,7 @@ function ThreadItemView({ item }: { item: ThreadItem }) {
 
     case "plan":
       return (
-        <div className="thread-item plan">
+        <div className="thread-bubble plan">
           <span className="thread-label">Plan</span>
           <pre>{item.text}</pre>
         </div>
@@ -323,7 +414,7 @@ function ThreadItemView({ item }: { item: ThreadItem }) {
 
     case "command_execution":
       return (
-        <div className="thread-item tool">
+        <div className="thread-bubble tool">
           <span className="thread-label">Command</span>
           <code>{item.command || "shell command"}</code>
           {item.output ? <pre>{item.output}</pre> : null}
@@ -332,7 +423,7 @@ function ThreadItemView({ item }: { item: ThreadItem }) {
 
     case "file_change":
       return (
-        <div className="thread-item tool">
+        <div className="thread-bubble tool">
           <span className="thread-label">File change</span>
           <pre>{item.summary || "Files updated."}</pre>
         </div>
@@ -340,7 +431,7 @@ function ThreadItemView({ item }: { item: ThreadItem }) {
 
     case "reasoning":
       return (
-        <div className="thread-item subtle">
+        <div className="thread-bubble subtle">
           <span className="thread-label">Reasoning</span>
           <pre>{item.text}</pre>
         </div>
@@ -348,7 +439,7 @@ function ThreadItemView({ item }: { item: ThreadItem }) {
 
     case "unknown":
       return (
-        <div className="thread-item subtle">
+        <div className="thread-bubble subtle">
           <span className="thread-label">{item.label}</span>
           <pre>{item.content ?? "No additional payload."}</pre>
         </div>
@@ -378,6 +469,17 @@ function applyEvent(current: ThreadDetail, event: ThreadEvent): ThreadDetail {
       return next;
     }
 
+    case "thread.updated": {
+      if (typeof event.data.name === "string") {
+        next.name = event.data.name;
+      }
+      if (event.title === "Thread restored") {
+        next.archived = false;
+        next.status = "idle";
+      }
+      return next;
+    }
+
     case "thread.archived":
       next.archived = true;
       next.status = "archived";
@@ -388,6 +490,7 @@ function applyEvent(current: ThreadDetail, event: ThreadEvent): ThreadDetail {
       if (!turnId) {
         return next;
       }
+      next.status = "active";
       next.activeTurnId = turnId;
       upsertTurn(next.turns, {
         id: turnId,
@@ -595,4 +698,22 @@ function replaceItem(turn: ThreadTurn, item: ThreadItem) {
 
 function asString(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+
+function formatTimestamp(value: string | null): string {
+  if (!value) {
+    return "No activity yet";
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit"
+  }).format(date);
 }

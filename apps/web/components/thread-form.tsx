@@ -23,7 +23,7 @@ export function ThreadForm({ projects, initialProjectId }: ThreadFormProps) {
 
   return (
     <form
-      className="stack"
+      className="stack-lg"
       onSubmit={(event) => {
         event.preventDefault();
         setPending(true);
@@ -62,33 +62,38 @@ export function ThreadForm({ projects, initialProjectId }: ThreadFormProps) {
           id="thread-input"
           value={input}
           onChange={(event) => setInput(event.target.value)}
-          placeholder="Ask Codex to inspect the repo, make changes, or explain what it sees."
+          placeholder="Ask Codex to inspect the repo, continue a task, or explain what it sees."
           required
         />
       </div>
 
-      <div className="field">
-        <label htmlFor="approval-policy">Approval policy</label>
-        <select id="approval-policy" value={approvalPolicy} onChange={(event) => setApprovalPolicy(event.target.value as ApprovalPolicy)}>
-          <option value="on-request">On request</option>
-          <option value="on-failure">On failure</option>
-          <option value="untrusted">Untrusted</option>
-          <option value="never">Never</option>
-        </select>
-      </div>
+      <details className="advanced-panel">
+        <summary>Advanced</summary>
+        <div className="stack">
+          <div className="field">
+            <label htmlFor="approval-policy">Approval policy</label>
+            <select id="approval-policy" value={approvalPolicy} onChange={(event) => setApprovalPolicy(event.target.value as ApprovalPolicy)}>
+              <option value="on-request">On request</option>
+              <option value="on-failure">On failure</option>
+              <option value="untrusted">Untrusted</option>
+              <option value="never">Never</option>
+            </select>
+          </div>
 
-      <div className="field">
-        <label htmlFor="sandbox-mode">Sandbox mode</label>
-        <select id="sandbox-mode" value={sandboxMode} onChange={(event) => setSandboxMode(event.target.value as SandboxMode)}>
-          <option value="workspace-write">Workspace write</option>
-          <option value="read-only">Read only</option>
-          <option value="danger-full-access">Danger full access</option>
-        </select>
-      </div>
+          <div className="field">
+            <label htmlFor="sandbox-mode">Sandbox mode</label>
+            <select id="sandbox-mode" value={sandboxMode} onChange={(event) => setSandboxMode(event.target.value as SandboxMode)}>
+              <option value="workspace-write">Workspace write</option>
+              <option value="read-only">Read only</option>
+              <option value="danger-full-access">Danger full access</option>
+            </select>
+          </div>
+        </div>
+      </details>
 
       {error ? <p className="inline-error">{error}</p> : null}
 
-      <button className="button primary" type="submit" disabled={pending || !projects.length}>
+      <button className="button primary wide-button" type="submit" disabled={pending || !projects.length}>
         {pending ? "Starting..." : "Start thread"}
       </button>
     </form>

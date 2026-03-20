@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -150,6 +150,36 @@ class MockAppServer implements AppServerBridge {
       listener({ type: "server_request", request });
     }
   }
+
+  seedThread(input: {
+    id?: string;
+    cwd: string;
+    name?: string | null;
+    preview?: string;
+  }): string {
+    const id = input.id ?? `thread-${++this.threadCount}`;
+    const now = Math.floor(Date.now() / 1000);
+    this.threads.set(id, {
+      id,
+      preview: input.preview ?? "Imported thread",
+      ephemeral: false,
+      modelProvider: "openai",
+      createdAt: now,
+      updatedAt: now,
+      status: { type: "idle" },
+      path: `/tmp/${id}.jsonl`,
+      cwd: input.cwd,
+      cliVersion: "0.0.0-test",
+      source: "desktop",
+      agentNickname: null,
+      agentRole: null,
+      gitInfo: null,
+      name: input.name ?? null,
+      turns: []
+    });
+
+    return id;
+  }
 }
 
 const createdApps: Array<Awaited<ReturnType<typeof createApp>>> = [];
@@ -186,6 +216,8 @@ describe("bridge app", () => {
 
     expect(threadResponse.statusCode).toBe(201);
     expect(threadResponse.json().thread.project.id).toBe(projectId);
+    expect(threadResponse.json().thread.origin).toBe("web");
+    expect(threadResponse.json().thread.project.kind).toBe("registered");
 
     const listResponse = await harness.app.inject({
       method: "GET",
@@ -194,6 +226,70 @@ describe("bridge app", () => {
 
     expect(listResponse.statusCode).toBe(200);
     expect(listResponse.json().threads).toHaveLength(1);
+  });
+
+  it("lists existing desktop threads and auto-creates discovered projects", async () => {
+    const mock = new MockAppServer();
+    const existingThreadId = mock.seedThread({
+      cwd: os.tmpdir(),
+      name: "Desktop session",
+      preview: "Continue from desktop"
+    });
+    const harness = await bootApp(mock);
+
+    const listResponse = await harness.app.inject({
+      method: "GET",
+      url: "/api/threads"
+    });
+
+    expect(listResponse.statusCode).toBe(200);
+    expect(listResponse.json().threads).toHaveLength(1);
+    expect(listResponse.json().threads[0]).toMatchObject({
+      id: existingThreadId,
+      origin: "existing"
+    });
+
+    const projectsResponse = await harness.app.inject({
+      method: "GET",
+      url: "/api/projects"
+    });
+    expect(projectsResponse.statusCode).toBe(200);
+    expect(projectsResponse.json().projects[0]).toMatchObject({
+      kind: "discovered",
+      cwd: realpathSync(os.tmpdir())
+    });
+  });
+
+  it("imports an existing thread on detail read and allows follow-up messages immediately", async () => {
+    const mock = new MockAppServer();
+    const existingThreadId = mock.seedThread({
+      cwd: os.tmpdir(),
+      name: "Imported",
+      preview: "Existing conversation"
+    });
+    const harness = await bootApp(mock);
+
+    const detailResponse = await harness.app.inject({
+      method: "GET",
+      url: `/api/threads/${existingThreadId}`
+    });
+    expect(detailResponse.statusCode).toBe(200);
+    expect(detailResponse.json().thread).toMatchObject({
+      id: existingThreadId,
+      origin: "existing"
+    });
+    expect(detailResponse.json().thread.project.kind).toBe("discovered");
+
+    const messageResponse = await harness.app.inject({
+      method: "POST",
+      url: `/api/threads/${existingThreadId}/messages`,
+      payload: {
+        input: "Continue from mobile"
+      }
+    });
+    expect(messageResponse.statusCode).toBe(200);
+    expect(messageResponse.json().thread.turns).toHaveLength(1);
+    expect(messageResponse.json().thread.turns[0].status).toBe("in_progress");
   });
 
   it("reconstructs thread turns from streamed notifications", async () => {

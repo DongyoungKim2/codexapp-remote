@@ -55,6 +55,20 @@ export const connectionStatusSchema = z.enum([
 
 export type ConnectionStatus = z.infer<typeof connectionStatusSchema>;
 
+export const projectKindSchema = z.enum([
+  "registered",
+  "discovered"
+]);
+
+export type ProjectKind = z.infer<typeof projectKindSchema>;
+
+export const threadOriginSchema = z.enum([
+  "web",
+  "existing"
+]);
+
+export type ThreadOrigin = z.infer<typeof threadOriginSchema>;
+
 export const threadEventTypeSchema = z.enum([
   "thread.created",
   "thread.updated",
@@ -80,6 +94,7 @@ export type ThreadEventType = z.infer<typeof threadEventTypeSchema>;
 export const projectTargetSchema = z.object({
   id: z.string(),
   name: z.string(),
+  kind: projectKindSchema,
   cwd: z.string(),
   defaultBranch: z.string().nullable(),
   createdAt: z.string(),
@@ -220,6 +235,7 @@ export const threadSummarySchema = z.object({
   id: z.string(),
   projectId: z.string(),
   projectName: z.string().nullable(),
+  origin: threadOriginSchema,
   cwd: z.string(),
   name: z.string().nullable(),
   preview: z.string(),

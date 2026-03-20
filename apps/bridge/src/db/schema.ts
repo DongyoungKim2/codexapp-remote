@@ -3,6 +3,7 @@ import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core
 export const projectsTable = sqliteTable("projects", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
+  kind: text("kind").notNull().default("registered"),
   repoPath: text("repo_path").notNull(),
   defaultBranch: text("default_branch"),
   createdAt: text("created_at").notNull(),
