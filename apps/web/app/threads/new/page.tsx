@@ -13,21 +13,30 @@ export default async function NewThreadPage({ searchParams }: NewThreadPageProps
   const registeredProjects = projects.filter((project) => project.kind === "registered");
 
   return (
-    <section className="section-card stack-lg">
-      <div className="stack">
-        <p className="eyebrow">Start</p>
-        <h1 className="page-title">Create a new thread</h1>
-        <p className="muted-text">
-          New web-owned threads can start only from registered workspaces. This web app is a separate mobile client, so fresh threads persist normally but do not live-mirror the desktop window pixel-for-pixel.
-        </p>
+    <section className="stack-lg">
+      <div className="page-header">
+        <a className="button subtle" href={params.projectId ? `/projects/${params.projectId}` : "/"}>
+          Back
+        </a>
+        <div className="stack-xs">
+          <p className="eyebrow">New thread</p>
+          <h1 className="page-title">Start conversation</h1>
+          <p className="muted-text">
+            Create a new saved thread from a registered workspace.
+          </p>
+        </div>
       </div>
       {registeredProjects.length ? (
-        <ThreadForm
-          projects={registeredProjects}
-          {...(params.projectId ? { initialProjectId: params.projectId } : {})}
-        />
+        <section className="section-card">
+          <ThreadForm
+            projects={registeredProjects}
+            {...(params.projectId ? { initialProjectId: params.projectId } : {})}
+          />
+        </section>
       ) : (
-        <p className="empty-state">Register a workspace from the home screen before starting a fresh thread.</p>
+        <section className="section-card">
+          <p className="empty-state">Register a workspace from the home screen before starting a fresh thread.</p>
+        </section>
       )}
     </section>
   );

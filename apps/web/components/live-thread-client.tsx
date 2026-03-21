@@ -55,8 +55,8 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [approvalScopes, setApprovalScopes] = useState<Record<string, ApprovalScope>>({});
-  const [syncing, setSyncing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setThread(initialThread);
@@ -67,29 +67,16 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
     setLastSyncedAt(new Date().toISOString());
   }, []);
 
-  const refreshSnapshotRef = useRef<(mode: "manual" | "background") => Promise<void>>(async () => {});
+  const refreshSnapshotRef = useRef<() => Promise<void>>(async () => {});
 
-  refreshSnapshotRef.current = async (mode: "manual" | "background") => {
-    if (mode === "manual") {
-      setSyncing(true);
-      setError(null);
-    }
-
+  refreshSnapshotRef.current = async () => {
     try {
       const next = await getThreadDetail(thread.id);
       setThread(next);
       setLastSyncedAt(new Date().toISOString());
-      if (mode === "background") {
-        setError((current) => current?.startsWith("Live stream") ? null : current);
-      }
-    } catch (refreshError) {
-      if (mode === "manual") {
-        setError(refreshError instanceof Error ? refreshError.message : "Failed to refresh thread");
-      }
-    } finally {
-      if (mode === "manual") {
-        setSyncing(false);
-      }
+      setError((current) => current?.startsWith("Live stream") ? null : current);
+    } catch {
+      // Keep the most recent snapshot on screen if background refresh fails.
     }
   };
 
@@ -113,7 +100,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
     };
 
     source.onerror = () => {
-      setError("Live stream reconnecting. Pull a fresh snapshot if the desktop app changed this thread elsewhere.");
+      setError("Live stream reconnecting. Automatic snapshot sync is still running.");
     };
 
     return () => {
@@ -126,12 +113,12 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
 
   useEffect(() => {
     const interval = window.setInterval(() => {
-      void refreshSnapshotRef.current("background");
+      void refreshSnapshotRef.current();
     }, 12000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
-        void refreshSnapshotRef.current("background");
+        void refreshSnapshotRef.current();
       }
     };
 
@@ -142,8 +129,23 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
     };
   }, []);
 
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      bottomAnchorRef.current?.scrollIntoView({
+        block: "end"
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
+  }, [thread]);
+
   const pendingApprovals = thread.approvals.filter((approval) => approval.status === "pending");
-  const composerDisabled = pendingAction !== null || syncing || thread.archived || thread.connection.status !== "ready";
+  const knownTurnIds = new Set(thread.turns.map((turn) => turn.id));
+  const looseApprovals = pendingApprovals.filter((approval) => !approval.turnId || !knownTurnIds.has(approval.turnId));
+  const timelineEntries = buildTimelineEntries(thread.turns, pendingApprovals);
+  const composerDisabled = pendingAction !== null || thread.archived || thread.connection.status !== "ready";
 
   async function submitMessage() {
     if (!composer.trim() || composerDisabled) {
@@ -230,80 +232,73 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
   return (
     <div className="thread-screen">
       <header className="thread-header">
-        <a className="button subtle" href="/">
+        <a className="button subtle" href={thread.project ? `/projects/${thread.project.id}` : "/"}>
           Back
         </a>
         <div className="thread-header-copy">
-          <p className="eyebrow">Thread</p>
           <h1>{thread.name ?? thread.preview ?? "Untitled thread"}</h1>
           <p className="muted-text">{thread.project?.name ?? "Discovered workspace"}</p>
         </div>
         <div className="header-actions">
-          <button
-            className="button subtle"
-            type="button"
-            onClick={() => {
-              startTransition(() => {
-                void refreshSnapshotRef.current("manual");
-              });
-            }}
-            disabled={pendingAction !== null || syncing}
-          >
-            {syncing ? "Syncing..." : "Sync"}
-          </button>
-          <button
-            className="button subtle"
-            type="button"
-            onClick={performInterrupt}
-            disabled={pendingAction !== null || syncing || !thread.activeTurnId}
-          >
-            Interrupt
-          </button>
-          <button
-            className="button subtle"
-            type="button"
-            onClick={performArchive}
-            disabled={pendingAction !== null || syncing || thread.archived}
-          >
-            Archive
-          </button>
+          {thread.activeTurnId ? (
+            <button
+              className="button subtle"
+              type="button"
+              onClick={performInterrupt}
+              disabled={pendingAction !== null || !thread.activeTurnId}
+            >
+              Stop
+            </button>
+          ) : null}
         </div>
       </header>
 
-      <section className="section-card stack">
+      <section className="thread-status-bar">
         <div className="meta-row">
           <span className={`pill ${thread.status}`}>{thread.status}</span>
           <span className={`pill connection ${thread.connection.status}`}>{thread.connection.status}</span>
-          <span className="pill subtle-pill">{thread.connection.transport}</span>
-          <span className="pill">{thread.origin === "web" ? "Web" : "Existing"}</span>
-          <span className="pill subtle-pill">{thread.project?.kind ?? "discovered"}</span>
+          {pendingApprovals.length ? <span className="pill warn">{pendingApprovals.length} approvals</span> : null}
+          {lastSyncedAt ? <span className="muted-text">Updated {formatTimestamp(lastSyncedAt)}</span> : null}
         </div>
-        <p className="path-text">{thread.cwd}</p>
-        <div className="meta-row">
-          <span>{thread.project?.defaultBranch ?? "No default branch"}</span>
-          <span>{formatTimestamp(thread.updatedAt)}</span>
-        </div>
-        <p className="muted-text">
-          {lastSyncedAt ? `Snapshot synced ${formatTimestamp(lastSyncedAt)}` : "Waiting for first sync"}.
-          {" "}
-          This page follows the saved thread state; the desktop app may need a reopen or refresh before it shows web-only updates.
-        </p>
         {error ? <p className="inline-error">{error}</p> : null}
       </section>
 
-      {pendingApprovals.length ? (
-        <section className="section-card stack">
-          <div className="section-heading">
-            <div>
-              <p className="eyebrow">Approvals</p>
-              <h2>Action required</h2>
-            </div>
-            <span className="muted-text">{pendingApprovals.length} pending</span>
-          </div>
-          <div className="approval-stack">
-            {pendingApprovals.map((approval) => (
+      <section className="timeline">
+        {timelineEntries.length || looseApprovals.length ? (
+          <>
+            {timelineEntries.map((entry) => {
+              if (entry.kind === "item") {
+                return <ThreadItemView key={entry.key} item={entry.item} />;
+              }
+
+              if (entry.kind === "status") {
+                return (
+                  <div key={entry.key} className="timeline-status">
+                    <span className={`pill ${entry.status}`}>{entry.status}</span>
+                    {entry.error ? <span className="muted-text">{entry.error}</span> : null}
+                  </div>
+                );
+              }
+
+              return (
+                <ApprovalCard
+                  key={entry.key}
+                  approval={entry.approval}
+                  pendingAction={pendingAction}
+                  selectedScope={approvalScopes[entry.approval.id] ?? entry.approval.availableScopes[0] ?? "once"}
+                  onScopeChange={(scope) => {
+                    setApprovalScopes((current) => ({
+                      ...current,
+                      [entry.approval.id]: scope
+                    }));
+                  }}
+                  onDecision={performApproval}
+                />
+              );
+            })}
+            {looseApprovals.map((approval) => (
               <ApprovalCard
-                key={`pending-${approval.id}`}
+                key={`loose-${approval.id}`}
                 approval={approval}
                 pendingAction={pendingAction}
                 selectedScope={approvalScopes[approval.id] ?? approval.availableScopes[0] ?? "once"}
@@ -316,62 +311,34 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
                 onDecision={performApproval}
               />
             ))}
-          </div>
-        </section>
-      ) : null}
-
-      <section className="timeline">
-        {thread.turns.length ? (
-          thread.turns.map((turn) => {
-            const turnApprovals = pendingApprovals.filter((approval) => approval.turnId === turn.id);
-            return (
-              <article key={turn.id} className="turn-section">
-                <div className="turn-meta">
-                  <span className={`pill ${turn.status}`}>{turn.status}</span>
-                  <span className="muted-text">{turn.id}</span>
-                </div>
-                <div className="turn-items">
-                  {turn.items.map((item) => (
-                    <ThreadItemView key={item.id} item={item} />
-                  ))}
-                </div>
-                {turnApprovals.length ? (
-                  <div className="approval-stack">
-                    {turnApprovals.map((approval) => (
-                      <ApprovalCard
-                        key={approval.id}
-                        approval={approval}
-                        pendingAction={pendingAction}
-                        selectedScope={approvalScopes[approval.id] ?? approval.availableScopes[0] ?? "once"}
-                        onScopeChange={(scope) => {
-                          setApprovalScopes((current) => ({
-                            ...current,
-                            [approval.id]: scope
-                          }));
-                        }}
-                        onDecision={performApproval}
-                      />
-                    ))}
-                  </div>
-                ) : null}
-              </article>
-            );
-          })
+          </>
         ) : (
           <section className="section-card">
-            <p className="empty-state">No turns are loaded yet. Pull a snapshot if this thread was active in the desktop app.</p>
+            <p className="empty-state">No saved messages are loaded for this thread yet.</p>
           </section>
         )}
+        <div ref={bottomAnchorRef} className="timeline-bottom" />
       </section>
 
       <details className="section-card disclosure-card">
         <summary>
           <div>
-            <p className="eyebrow">Debug</p>
-            <h2>Raw event stream</h2>
+            <p className="eyebrow">Options</p>
+            <h2>Thread details</h2>
           </div>
           <span className="muted-text">{thread.events.length} events</span>
         </summary>
+        <div className="stack">
+          <button
+            className="button subtle"
+            type="button"
+            onClick={performArchive}
+            disabled={pendingAction !== null || thread.archived}
+          >
+            {thread.archived ? "Archived" : "Archive thread"}
+          </button>
+          <p className="path-text">{thread.cwd}</p>
+        </div>
         <ul className="event-log">
           {thread.events.map((event) => (
             <li key={event.sequence} className="event">
@@ -401,7 +368,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
             id="follow-up"
             value={composer}
             onChange={(event) => setComposer(event.target.value)}
-            placeholder={thread.archived ? "Archived threads cannot accept new messages." : "Continue the conversation or steer the agent."}
+            placeholder={thread.archived ? "Archived threads cannot accept new messages." : "Message Codex"}
             disabled={composerDisabled}
           />
         </label>
@@ -526,6 +493,58 @@ function ThreadItemView({ item }: { item: ThreadItem }) {
     default:
       return null;
   }
+}
+
+type TimelineEntry =
+  | {
+      kind: "item";
+      key: string;
+      item: ThreadItem;
+    }
+  | {
+      kind: "status";
+      key: string;
+      status: ThreadTurn["status"];
+      error: string | null;
+    }
+  | {
+      kind: "approval";
+      key: string;
+      approval: ApprovalPrompt;
+    };
+
+function buildTimelineEntries(turns: ThreadTurn[], approvals: ApprovalPrompt[]): TimelineEntry[] {
+  const entries: TimelineEntry[] = [];
+
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      entries.push({
+        kind: "item",
+        key: item.id,
+        item
+      });
+    }
+
+    const turnApprovals = approvals.filter((approval) => approval.turnId === turn.id);
+    for (const approval of turnApprovals) {
+      entries.push({
+        kind: "approval",
+        key: approval.id,
+        approval
+      });
+    }
+
+    if (turn.status !== "completed" || turn.error) {
+      entries.push({
+        kind: "status",
+        key: `status-${turn.id}`,
+        status: turn.status,
+        error: turn.error
+      });
+    }
+  }
+
+  return entries;
 }
 
 function applyEvent(current: ThreadDetail, event: ThreadEvent): ThreadDetail {
