@@ -13,11 +13,12 @@ import {
   threadItemSchema
 } from "@codex-remote/shared";
 
-import { startTransition, useEffect, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 
 import {
   archiveThread,
   eventStreamUrl,
+  getThreadDetail,
   interruptThread,
   resolveApproval,
   sendThreadMessage
@@ -54,6 +55,8 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [approvalScopes, setApprovalScopes] = useState<Record<string, ApprovalScope>>({});
+  const [syncing, setSyncing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   useEffect(() => {
     setThread(initialThread);
@@ -61,11 +64,42 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
   }, [initialThread]);
 
   useEffect(() => {
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
+  const refreshSnapshotRef = useRef<(mode: "manual" | "background") => Promise<void>>(async () => {});
+
+  refreshSnapshotRef.current = async (mode: "manual" | "background") => {
+    if (mode === "manual") {
+      setSyncing(true);
+      setError(null);
+    }
+
+    try {
+      const next = await getThreadDetail(thread.id);
+      setThread(next);
+      setLastSyncedAt(new Date().toISOString());
+      if (mode === "background") {
+        setError((current) => current?.startsWith("Live stream") ? null : current);
+      }
+    } catch (refreshError) {
+      if (mode === "manual") {
+        setError(refreshError instanceof Error ? refreshError.message : "Failed to refresh thread");
+      }
+    } finally {
+      if (mode === "manual") {
+        setSyncing(false);
+      }
+    }
+  };
+
+  useEffect(() => {
     const source = new EventSource(eventStreamUrl(thread.id));
     const listeners = EVENT_TYPES.map((eventType) => {
       const listener = (messageEvent: MessageEvent<string>) => {
         const parsed = JSON.parse(messageEvent.data) as ThreadEvent;
         setThread((current) => applyEvent(current, parsed));
+        setLastSyncedAt(new Date().toISOString());
       };
       source.addEventListener(eventType, listener as EventListener);
       return {
@@ -74,9 +108,12 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
       };
     });
 
+    source.onopen = () => {
+      setError((current) => current?.startsWith("Live stream") ? null : current);
+    };
+
     source.onerror = () => {
-      setError("Live stream disconnected. Refresh to reconnect.");
-      source.close();
+      setError("Live stream reconnecting. Pull a fresh snapshot if the desktop app changed this thread elsewhere.");
     };
 
     return () => {
@@ -87,8 +124,26 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
     };
   }, [thread.id]);
 
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      void refreshSnapshotRef.current("background");
+    }, 12000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshSnapshotRef.current("background");
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
   const pendingApprovals = thread.approvals.filter((approval) => approval.status === "pending");
-  const composerDisabled = pendingAction !== null || thread.archived || thread.connection.status !== "ready";
+  const composerDisabled = pendingAction !== null || syncing || thread.archived || thread.connection.status !== "ready";
 
   async function submitMessage() {
     if (!composer.trim() || composerDisabled) {
@@ -104,6 +159,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
           input: composer.trim()
         });
         setThread(next);
+        setLastSyncedAt(new Date().toISOString());
         setComposer("");
       } catch (submitError) {
         setError(submitError instanceof Error ? submitError.message : "Failed to send message");
@@ -125,6 +181,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
       try {
         const next = await interruptThread(thread.id);
         setThread(next);
+        setLastSyncedAt(new Date().toISOString());
       } catch (actionError) {
         setError(actionError instanceof Error ? actionError.message : "Failed to interrupt thread");
       } finally {
@@ -141,6 +198,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
       try {
         const next = await archiveThread(thread.id);
         setThread(next);
+        setLastSyncedAt(new Date().toISOString());
       } catch (actionError) {
         setError(actionError instanceof Error ? actionError.message : "Failed to archive thread");
       } finally {
@@ -160,6 +218,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
           scope: decision === "approve" ? (approvalScopes[approval.id] ?? approval.availableScopes[0]) : undefined
         });
         setThread(next);
+        setLastSyncedAt(new Date().toISOString());
       } catch (actionError) {
         setError(actionError instanceof Error ? actionError.message : "Failed to resolve approval");
       } finally {
@@ -183,8 +242,20 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
           <button
             className="button subtle"
             type="button"
+            onClick={() => {
+              startTransition(() => {
+                void refreshSnapshotRef.current("manual");
+              });
+            }}
+            disabled={pendingAction !== null || syncing}
+          >
+            {syncing ? "Syncing..." : "Sync"}
+          </button>
+          <button
+            className="button subtle"
+            type="button"
             onClick={performInterrupt}
-            disabled={pendingAction !== null || !thread.activeTurnId}
+            disabled={pendingAction !== null || syncing || !thread.activeTurnId}
           >
             Interrupt
           </button>
@@ -192,7 +263,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
             className="button subtle"
             type="button"
             onClick={performArchive}
-            disabled={pendingAction !== null || thread.archived}
+            disabled={pendingAction !== null || syncing || thread.archived}
           >
             Archive
           </button>
@@ -212,6 +283,11 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
           <span>{thread.project?.defaultBranch ?? "No default branch"}</span>
           <span>{formatTimestamp(thread.updatedAt)}</span>
         </div>
+        <p className="muted-text">
+          {lastSyncedAt ? `Snapshot synced ${formatTimestamp(lastSyncedAt)}` : "Waiting for first sync"}.
+          {" "}
+          This page follows the saved thread state; the desktop app may need a reopen or refresh before it shows web-only updates.
+        </p>
         {error ? <p className="inline-error">{error}</p> : null}
       </section>
 
@@ -283,7 +359,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
           })
         ) : (
           <section className="section-card">
-            <p className="empty-state">The thread will fill in as soon as Codex sends new turns.</p>
+            <p className="empty-state">No turns are loaded yet. Pull a snapshot if this thread was active in the desktop app.</p>
           </section>
         )}
       </section>

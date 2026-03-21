@@ -6,9 +6,10 @@ import type {
   ThreadSummary
 } from "@codex-remote/shared";
 
-import { useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 
 import { ProjectForm } from "./project-form";
+import { listProjects, listThreads } from "../lib/api";
 import { formatTimestamp } from "../lib/time";
 
 type HomeClientProps = {
@@ -29,21 +30,86 @@ const FILTERS: Array<{
 ];
 
 export function HomeClient({ projects, threads, connection }: HomeClientProps) {
+  const [projectList, setProjectList] = useState(projects);
+  const [threadList, setThreadList] = useState(threads);
+  const [connectionState, setConnectionState] = useState(connection);
   const [filter, setFilter] = useState<FilterMode>("all");
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
-  const projectMap = new Map(projects.map((project) => [project.id, project]));
-  const registeredProjects = projects.filter((project) => project.kind === "registered");
-  const discoveredProjects = projects.filter((project) => project.kind === "discovered");
-  const connectionTarget = connection.transport === "websocket"
-    ? connection.endpoint ?? "Desktop websocket"
-    : connection.binaryPath;
-  const filteredThreads = threads.filter((thread) => {
+  useEffect(() => {
+    setProjectList(projects);
+    setThreadList(threads);
+    setConnectionState(connection);
+  }, [projects, threads, connection]);
+
+  useEffect(() => {
+    setLastSyncedAt(new Date().toISOString());
+  }, []);
+
+  const refreshSnapshotsRef = useRef<(mode: "manual" | "background") => Promise<void>>(async () => {});
+
+  refreshSnapshotsRef.current = async (mode: "manual" | "background") => {
+    if (mode === "manual") {
+      setSyncing(true);
+      setSyncError(null);
+    }
+
+    try {
+      const [nextProjects, nextThreadList] = await Promise.all([
+        listProjects(),
+        listThreads()
+      ]);
+      setProjectList(nextProjects);
+      setThreadList(nextThreadList.threads);
+      setConnectionState(nextThreadList.connection);
+      setLastSyncedAt(new Date().toISOString());
+      if (mode === "background") {
+        setSyncError(null);
+      }
+    } catch (error) {
+      if (mode === "manual") {
+        setSyncError(error instanceof Error ? error.message : "Failed to sync threads");
+      }
+    } finally {
+      if (mode === "manual") {
+        setSyncing(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      void refreshSnapshotsRef.current("background");
+    }, 15000);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshSnapshotsRef.current("background");
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
+  const projectMap = new Map(projectList.map((project) => [project.id, project]));
+  const registeredProjects = projectList.filter((project) => project.kind === "registered");
+  const discoveredProjects = projectList.filter((project) => project.kind === "discovered");
+  const connectionTarget = connectionState.transport === "websocket"
+    ? connectionState.endpoint ?? "Desktop websocket"
+    : connectionState.binaryPath;
+  const filteredThreads = threadList.filter((thread) => {
     if (filter === "all") {
       return true;
     }
 
     const project = projectMap.get(thread.projectId);
-    return project?.kind === filter;
+      return project?.kind === filter;
   });
 
   return (
@@ -54,23 +120,44 @@ export function HomeClient({ projects, threads, connection }: HomeClientProps) {
           <strong>Codex app-server</strong>
           <span className="muted-text">{connectionTarget}</span>
         </div>
-        <div className="meta-row">
-          <span className={`pill connection ${connection.status}`}>{connection.status}</span>
-          <span className="pill subtle-pill">{connection.transport}</span>
-          <span className="pill">{threads.length} threads</span>
+        <div className="stack-xs align-end">
+          <div className="meta-row">
+            <span className={`pill connection ${connectionState.status}`}>{connectionState.status}</span>
+            <span className="pill subtle-pill">{connectionState.transport}</span>
+            <span className="pill">{threadList.length} threads</span>
+          </div>
+          <div className="meta-row">
+            <span className="muted-text">{lastSyncedAt ? `Synced ${formatTimestamp(lastSyncedAt)}` : "Waiting for first sync"}</span>
+            <button
+              className="button subtle"
+              type="button"
+              disabled={syncing}
+              onClick={() => {
+                startTransition(() => {
+                  void refreshSnapshotsRef.current("manual");
+                });
+              }}
+            >
+              {syncing ? "Syncing..." : "Sync now"}
+            </button>
+          </div>
         </div>
       </section>
 
-      {connection.lastError ? (
-        <p className="inline-error">{connection.lastError}</p>
+      {connectionState.lastError ? (
+        <p className="inline-error">{connectionState.lastError}</p>
+      ) : null}
+
+      {syncError ? (
+        <p className="inline-error">{syncError}</p>
       ) : null}
 
       <section className="cta-card">
         <div className="stack">
-          <p className="eyebrow">Remote control</p>
-          <h2>Open any active Codex thread or start a new one.</h2>
+          <p className="eyebrow">Mobile client</p>
+          <h2>Keep working on the same saved threads from your phone.</h2>
           <p className="muted-text">
-            Existing desktop sessions show up here too, and imported threads can continue chatting immediately.
+            This web UI is a separate client that follows persisted Codex threads. Desktop changes show up here on sync, and web messages usually appear in the app after you reopen or refresh that thread there.
           </p>
         </div>
         <a className="button primary wide-button" href="/threads/new">
@@ -108,7 +195,7 @@ export function HomeClient({ projects, threads, connection }: HomeClientProps) {
                 <a key={thread.id} className="thread-card" href={`/threads/${thread.id}`}>
                   <div className="meta-row">
                     <span className={`pill ${thread.status}`}>{thread.status}</span>
-                    <span className="pill">{thread.origin === "web" ? "Web" : "Existing"}</span>
+                    <span className="pill">{thread.origin === "web" ? "Started here" : "Imported"}</span>
                     <span className="pill subtle-pill">{project?.kind ?? "discovered"}</span>
                   </div>
                   <strong>{thread.name ?? thread.preview ?? "Untitled thread"}</strong>
@@ -187,7 +274,7 @@ export function HomeClient({ projects, threads, connection }: HomeClientProps) {
         </summary>
         <div className="stack">
           <p className="muted-text">
-            Register a repo when you want to start fresh web-owned threads from that path.
+            Register a repo when you want to start fresh web-owned threads from that path. Imported desktop threads remain available even when their workspace was only discovered from history.
           </p>
           <div className="divider" />
           <ProjectForm />

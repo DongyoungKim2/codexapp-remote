@@ -167,6 +167,10 @@ code {
   gap: 4px;
 }
 
+.align-end {
+  justify-items: end;
+}
+
 .section-card,
 .cta-card,
 .thread-card,
@@ -220,6 +224,13 @@ code {
 
 .card-copy,
 .empty-state {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.section-card .muted-text,
+.cta-card .muted-text,
+.status-strip .muted-text {
   margin: 0;
   line-height: 1.45;
 }

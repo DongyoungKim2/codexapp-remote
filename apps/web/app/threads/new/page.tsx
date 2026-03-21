@@ -18,7 +18,7 @@ export default async function NewThreadPage({ searchParams }: NewThreadPageProps
         <p className="eyebrow">Start</p>
         <h1 className="page-title">Create a new thread</h1>
         <p className="muted-text">
-          New web-owned threads can start only from registered workspaces. Existing discovered workspaces still appear on the home screen for read and resume.
+          New web-owned threads can start only from registered workspaces. This web app is a separate mobile client, so fresh threads persist normally but do not live-mirror the desktop window pixel-for-pixel.
         </p>
       </div>
       {registeredProjects.length ? (
