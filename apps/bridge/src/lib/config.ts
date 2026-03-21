@@ -10,6 +10,8 @@ const configSchema = z.object({
   stateDir: z.string().default("./state"),
   sessionToken: z.string().default(""),
   repoAllowlist: z.array(z.string()).default([]),
+  appServerTransport: z.enum(["spawn-stdio", "websocket"]).default("spawn-stdio"),
+  appServerUrl: z.string().nullable().default(null),
   codexBinaryPath: z.string().default("codex"),
   codexAppServerArgs: z.array(z.string()).default(["app-server"]),
   appClientName: z.string().default("codex-remote-web"),
@@ -32,6 +34,8 @@ export function loadConfig(rootDir = process.cwd()): AppConfig {
       .split(",")
       .map((value) => value.trim())
       .filter(Boolean),
+    appServerTransport: process.env.CODEX_REMOTE_APP_SERVER_TRANSPORT,
+    appServerUrl: process.env.CODEX_REMOTE_APP_SERVER_URL,
     codexBinaryPath: process.env.CODEX_REMOTE_CODEX_BINARY,
     codexAppServerArgs: (process.env.CODEX_REMOTE_APP_SERVER_ARGS ?? "app-server")
       .split(" ")
@@ -48,6 +52,18 @@ export function loadConfig(rootDir = process.cwd()): AppConfig {
   const codexBinaryPath = path.isAbsolute(raw.codexBinaryPath)
     ? raw.codexBinaryPath
     : raw.codexBinaryPath;
+  const appServerUrl = raw.appServerUrl?.trim() ? raw.appServerUrl.trim() : null;
+
+  if (raw.appServerTransport === "websocket") {
+    if (!appServerUrl) {
+      throw new Error("CODEX_REMOTE_APP_SERVER_URL is required when CODEX_REMOTE_APP_SERVER_TRANSPORT=websocket");
+    }
+
+    const protocol = new URL(appServerUrl).protocol;
+    if (protocol !== "ws:" && protocol !== "wss:") {
+      throw new Error("CODEX_REMOTE_APP_SERVER_URL must use ws:// or wss://");
+    }
+  }
 
   fs.mkdirSync(stateDir, { recursive: true });
 
@@ -57,6 +73,7 @@ export function loadConfig(rootDir = process.cwd()): AppConfig {
     stateDir,
     databasePath,
     repoAllowlist,
+    appServerUrl,
     codexBinaryPath
   };
 }

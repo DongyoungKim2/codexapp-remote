@@ -55,6 +55,13 @@ export const connectionStatusSchema = z.enum([
 
 export type ConnectionStatus = z.infer<typeof connectionStatusSchema>;
 
+export const appServerTransportSchema = z.enum([
+  "spawn-stdio",
+  "websocket"
+]);
+
+export type AppServerTransport = z.infer<typeof appServerTransportSchema>;
+
 export const projectKindSchema = z.enum([
   "registered",
   "discovered"
@@ -257,6 +264,8 @@ export const appServerConnectionStateSchema = z.object({
   startedAt: z.string().nullable(),
   readyAt: z.string().nullable(),
   lastError: z.string().nullable(),
+  transport: appServerTransportSchema,
+  endpoint: z.string().nullable(),
   binaryPath: z.string(),
   pid: z.number().int().nullable()
 });

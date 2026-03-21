@@ -203,6 +203,7 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
         <div className="meta-row">
           <span className={`pill ${thread.status}`}>{thread.status}</span>
           <span className={`pill connection ${thread.connection.status}`}>{thread.connection.status}</span>
+          <span className="pill subtle-pill">{thread.connection.transport}</span>
           <span className="pill">{thread.origin === "web" ? "Web" : "Existing"}</span>
           <span className="pill subtle-pill">{thread.project?.kind ?? "discovered"}</span>
         </div>

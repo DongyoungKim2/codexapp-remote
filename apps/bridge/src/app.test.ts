@@ -38,6 +38,8 @@ class MockAppServer implements AppServerBridge {
     startedAt: new Date().toISOString(),
     readyAt: new Date().toISOString(),
     lastError: null,
+    transport: "spawn-stdio",
+    endpoint: null,
     binaryPath: "/Applications/Codex.app/Contents/Resources/codex",
     pid: 4242
   };
@@ -491,6 +493,8 @@ async function bootApp(appServer: AppServerBridge) {
     databasePath: path.join(stateDir, "bridge.db"),
     sessionToken: "",
     repoAllowlist: [],
+    appServerTransport: "spawn-stdio",
+    appServerUrl: null,
     codexBinaryPath: "codex",
     codexAppServerArgs: ["app-server"],
     appClientName: "codex-remote-web",

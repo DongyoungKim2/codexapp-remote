@@ -34,6 +34,9 @@ export function HomeClient({ projects, threads, connection }: HomeClientProps) {
   const projectMap = new Map(projects.map((project) => [project.id, project]));
   const registeredProjects = projects.filter((project) => project.kind === "registered");
   const discoveredProjects = projects.filter((project) => project.kind === "discovered");
+  const connectionTarget = connection.transport === "websocket"
+    ? connection.endpoint ?? "Desktop websocket"
+    : connection.binaryPath;
   const filteredThreads = threads.filter((thread) => {
     if (filter === "all") {
       return true;
@@ -49,10 +52,11 @@ export function HomeClient({ projects, threads, connection }: HomeClientProps) {
         <div className="status-copy">
           <p className="eyebrow">Connection</p>
           <strong>Codex app-server</strong>
-          <span className="muted-text">{connection.binaryPath}</span>
+          <span className="muted-text">{connectionTarget}</span>
         </div>
         <div className="meta-row">
           <span className={`pill connection ${connection.status}`}>{connection.status}</span>
+          <span className="pill subtle-pill">{connection.transport}</span>
           <span className="pill">{threads.length} threads</span>
         </div>
       </section>

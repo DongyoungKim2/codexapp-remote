@@ -72,6 +72,7 @@ export interface AppServerBridge {
 
 export class AppServerClient implements AppServerBridge {
   private child: ChildProcessWithoutNullStreams | null = null;
+  private socket: WebSocket | null = null;
   private readonly pending = new Map<string, PendingRequest>();
   private readonly listeners = new Set<AppServerListener>();
   private connection: AppServerConnectionState;
@@ -87,6 +88,8 @@ export class AppServerClient implements AppServerBridge {
       startedAt: null,
       readyAt: null,
       lastError: null,
+      transport: config.appServerTransport,
+      endpoint: config.appServerTransport === "websocket" ? config.appServerUrl : null,
       binaryPath: config.codexBinaryPath,
       pid: null
     };
@@ -184,7 +187,7 @@ export class AppServerClient implements AppServerBridge {
   }
 
   private async ensureReady(): Promise<void> {
-    if (this.connection.status === "ready" && this.child) {
+    if (this.isTransportReady()) {
       return;
     }
 
@@ -206,9 +209,20 @@ export class AppServerClient implements AppServerBridge {
       startedAt: nowIso(),
       readyAt: null,
       lastError: null,
+      transport: this.config.appServerTransport,
+      endpoint: this.config.appServerTransport === "websocket" ? this.config.appServerUrl : null,
       pid: null
     });
 
+    if (this.config.appServerTransport === "websocket") {
+      await this.startWebSocketTransport();
+      return;
+    }
+
+    await this.startSpawnTransport();
+  }
+
+  private async startSpawnTransport(): Promise<void> {
     const child = this.spawnProcess(this.config.codexBinaryPath, this.config.codexAppServerArgs, {
       cwd: this.config.rootDir,
       env: process.env,
@@ -219,6 +233,10 @@ export class AppServerClient implements AppServerBridge {
     this.attachLineReaders(child);
 
     child.on("error", (error) => {
+      if (this.child !== child) {
+        return;
+      }
+
       this.failAllPending(error instanceof Error ? error : new Error(String(error)));
       this.updateConnection({
         status: "error",
@@ -229,6 +247,10 @@ export class AppServerClient implements AppServerBridge {
     });
 
     child.on("exit", (code, signal) => {
+      if (this.child !== child) {
+        return;
+      }
+
       const detail = signal ? `signal ${signal}` : `code ${code ?? 1}`;
       this.failAllPending(new Error(`codex app-server exited with ${detail}`));
       this.updateConnection({
@@ -239,6 +261,40 @@ export class AppServerClient implements AppServerBridge {
       this.child = null;
     });
 
+    await this.initializeConnection();
+
+    this.updateConnection({
+      status: "ready",
+      readyAt: nowIso(),
+      lastError: null,
+      pid: child.pid ?? null
+    });
+  }
+
+  private async startWebSocketTransport(): Promise<void> {
+    const WebSocketCtor = globalThis.WebSocket;
+    if (!WebSocketCtor) {
+      throw new Error("Global WebSocket is unavailable in this Node runtime");
+    }
+    if (!this.config.appServerUrl) {
+      throw new Error("CODEX_REMOTE_APP_SERVER_URL is required for websocket transport");
+    }
+
+    const socket = new WebSocketCtor(this.config.appServerUrl);
+    this.socket = socket;
+    this.attachSocketListeners(socket);
+    await this.waitForSocketOpen(socket);
+    await this.initializeConnection();
+
+    this.updateConnection({
+      status: "ready",
+      readyAt: nowIso(),
+      lastError: null,
+      pid: null
+    });
+  }
+
+  private async initializeConnection(): Promise<void> {
     const params: AppServerInitializeParams = {
       clientInfo: {
         name: this.config.appClientName,
@@ -251,51 +307,25 @@ export class AppServerClient implements AppServerBridge {
     };
 
     await this.sendRequestInternal<AppServerInitializeResponse>(this.nextRequestId++, "initialize", params);
-
-    this.updateConnection({
-      status: "ready",
-      readyAt: nowIso(),
-      lastError: null,
-      pid: child.pid ?? null
-    });
   }
 
   private async sendRequestInternal<T>(id: RequestId, method: string, params: unknown): Promise<T> {
-    const child = this.child;
-    if (!child) {
-      throw new Error("codex app-server is not running");
-    }
-
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(normalizeRequestId(id), {
+      const requestId = normalizeRequestId(id);
+      this.pending.set(requestId, {
         resolve: (value) => resolve(value as T),
         reject
       });
-      child.stdin.write(`${JSON.stringify({ method, id, params })}\n`, (error) => {
-        if (error) {
-          this.pending.delete(normalizeRequestId(id));
-          reject(error);
-        }
+
+      void this.sendJsonMessage({ method, id, params }).catch((error) => {
+        this.pending.delete(requestId);
+        reject(error instanceof Error ? error : new Error(String(error)));
       });
     });
   }
 
   private async sendResponse(id: RequestId, result: unknown): Promise<void> {
-    const child = this.child;
-    if (!child) {
-      throw new Error("codex app-server is not running");
-    }
-
-    return new Promise<void>((resolve, reject) => {
-      child.stdin.write(`${JSON.stringify({ id, result })}\n`, (error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-
-        resolve();
-      });
-    });
+    await this.sendJsonMessage({ id, result });
   }
 
   private attachLineReaders(child: ChildProcessWithoutNullStreams): void {
@@ -309,6 +339,87 @@ export class AppServerClient implements AppServerBridge {
     stderr.on("line", (line) => {
       this.handleLine(line);
     });
+  }
+
+  private attachSocketListeners(socket: WebSocket): void {
+    socket.addEventListener("message", (event) => {
+      this.handleSocketMessage(event.data);
+    });
+
+    socket.addEventListener("close", (event) => {
+      if (this.socket !== socket) {
+        return;
+      }
+
+      const detail = formatSocketClose(event);
+      this.failAllPending(new Error(`codex app-server websocket closed (${detail})`));
+      this.updateConnection({
+        status: "error",
+        lastError: `codex app-server websocket closed (${detail})`,
+        pid: null
+      });
+      this.socket = null;
+    });
+  }
+
+  private async waitForSocketOpen(socket: WebSocket): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const handleOpen = () => {
+        cleanup();
+        resolve();
+      };
+
+      const handleError = () => {
+        cleanup();
+        reject(new Error(`Failed to connect to codex app-server websocket at ${this.config.appServerUrl}`));
+      };
+
+      const handleClose = (event: CloseEvent) => {
+        cleanup();
+        reject(new Error(`codex app-server websocket closed before ready (${formatSocketClose(event)})`));
+      };
+
+      const cleanup = () => {
+        socket.removeEventListener("open", handleOpen);
+        socket.removeEventListener("error", handleError);
+        socket.removeEventListener("close", handleClose);
+      };
+
+      socket.addEventListener("open", handleOpen);
+      socket.addEventListener("error", handleError);
+      socket.addEventListener("close", handleClose);
+    });
+  }
+
+  private handleSocketMessage(data: unknown): void {
+    if (typeof data === "string") {
+      this.handleIncomingText(data);
+      return;
+    }
+
+    if (data instanceof ArrayBuffer) {
+      this.handleIncomingText(Buffer.from(data).toString("utf8"));
+      return;
+    }
+
+    if (ArrayBuffer.isView(data)) {
+      this.handleIncomingText(Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("utf8"));
+      return;
+    }
+
+    if (typeof Blob !== "undefined" && data instanceof Blob) {
+      void data.text().then((text) => {
+        this.handleIncomingText(text);
+      });
+    }
+  }
+
+  private handleIncomingText(text: string): void {
+    for (const line of text.split(/\r?\n/)) {
+      if (line) {
+        this.handleLine(line);
+      }
+    }
   }
 
   private handleLine(line: string): void {
@@ -377,6 +488,48 @@ export class AppServerClient implements AppServerBridge {
     this.pending.clear();
   }
 
+  private isTransportReady(): boolean {
+    if (this.connection.status !== "ready") {
+      return false;
+    }
+
+    if (this.config.appServerTransport === "websocket") {
+      return this.socket?.readyState === WebSocket.OPEN;
+    }
+
+    return this.child !== null;
+  }
+
+  private async sendJsonMessage(payload: Record<string, unknown>): Promise<void> {
+    const message = JSON.stringify(payload);
+
+    if (this.config.appServerTransport === "websocket") {
+      const socket = this.socket;
+      if (!socket || socket.readyState !== WebSocket.OPEN) {
+        throw new Error("codex app-server websocket is not connected");
+      }
+
+      socket.send(message);
+      return;
+    }
+
+    const child = this.child;
+    if (!child) {
+      throw new Error("codex app-server is not running");
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      child.stdin.write(`${message}\n`, (error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+
+        resolve();
+      });
+    });
+  }
+
   private emit(event: AppServerEvent): void {
     for (const listener of this.listeners) {
       listener(event);
@@ -413,4 +566,9 @@ function normalizeStoredRequestId(value: string): RequestId {
   }
 
   return value;
+}
+
+function formatSocketClose(event: CloseEvent): string {
+  const reason = event.reason ? `: ${event.reason}` : "";
+  return `code ${event.code}${reason}`;
 }
