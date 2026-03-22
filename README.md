@@ -120,15 +120,15 @@ corepack pnpm dev:web
 - Existing threads can be imported on demand and continued from the web UI.
 - The web UI should be treated as a separate client over shared persisted threads, not as a perfect live mirror of the desktop window. If the desktop app does not immediately show a web-authored turn, reopening or refreshing that thread there is expected.
 
-## OrbStack + Tailscale deployment
+## Simple Docker + Tailscale setup
 
-Because the bridge must execute the macOS Codex binary, the `bridge` service should run on the Mac host, not inside a Linux container.
+Use this when you want the web UI in Docker, but still need the bridge to run on macOS.
 
-The production topology on the Mac mini is:
+Architecture:
 
-- Mac host: `apps/bridge`
-- OrbStack containers: `apps/web` + `caddy`
-- Tailscale Serve: HTTPS entrypoint to the local Caddy port
+- Mac host: bridge (`apps/bridge`)
+- Docker/OrbStack: web UI + Caddy
+- Tailscale Serve: public HTTPS entrypoint to Caddy
 
 ### 1. Prepare `.env`
 
@@ -137,9 +137,13 @@ cd /Users/dongyoungkim/Projects/codexapp-remote
 cp .env.example .env
 ```
 
-For OrbStack deployment, keep these values aligned:
+Set these values:
 
 ```bash
+CODEX_REMOTE_APP_SERVER_TRANSPORT=spawn-stdio
+CODEX_REMOTE_CODEX_BINARY=/Applications/Codex.app/Contents/Resources/codex
+CODEX_REMOTE_REPO_ALLOWLIST=/Users/dongyoungkim/Projects
+
 CODEX_REMOTE_SESSION_TOKEN=change-me
 BRIDGE_AUTH_TOKEN=change-me
 NEXT_PUBLIC_BRIDGE_TOKEN=change-me
@@ -151,77 +155,68 @@ DOCKER_NEXT_PUBLIC_BRIDGE_URL=
 CODEX_REMOTE_EDGE_PORT=8080
 ```
 
-`DOCKER_NEXT_PUBLIC_BRIDGE_URL` should stay empty when Caddy is fronting the app, so the browser uses same-origin `/api/*` requests instead of trying to call `localhost:8787` from a remote device.
+Rules:
 
-### 2. Run the host bridge
+- Use the same token value for `CODEX_REMOTE_SESSION_TOKEN`, `BRIDGE_AUTH_TOKEN`, and `NEXT_PUBLIC_BRIDGE_TOKEN`.
+- Leave `DOCKER_NEXT_PUBLIC_BRIDGE_URL` empty.
+
+### 2. Start the bridge on the Mac host
 
 ```bash
 cd /Users/dongyoungkim/Projects/codexapp-remote
 ./scripts/run-host-bridge.sh
 ```
 
-Optional background mode with `launchd`:
+Check it:
 
 ```bash
-mkdir -p ~/Library/LaunchAgents
-cp config/launchd/com.codexremote.bridge.plist ~/Library/LaunchAgents/
-launchctl unload ~/Library/LaunchAgents/com.codexremote.bridge.plist 2>/dev/null || true
-launchctl load ~/Library/LaunchAgents/com.codexremote.bridge.plist
+curl -H "x-codex-token: change-me" http://localhost:8787/healthz
 ```
 
-### 3. Start the OrbStack web stack
+### 3. Start the Docker web stack
 
 ```bash
 cd /Users/dongyoungkim/Projects/codexapp-remote
 ./scripts/deploy-orbstack.sh
 ```
 
-This uses OrbStack's bundled `docker-compose` automatically when the normal `docker` CLI is not on your `PATH`.
+Open locally:
 
-After startup:
+- [http://127.0.0.1:8080](http://127.0.0.1:8080)
 
-- Local edge URL: [http://127.0.0.1:8080](http://127.0.0.1:8080)
-- Container-to-host bridge upstream: `host.docker.internal:8787`
-
-### 4. Publish through Tailscale
+### 4. Turn on Tailscale access
 
 ```bash
 cd /Users/dongyoungkim/Projects/codexapp-remote
 ./scripts/expose-tailscale.sh
 ```
 
-This configures `tailscale serve` so your tailnet HTTPS URL forwards to the local OrbStack Caddy port.
-
-Useful commands:
+Check the published URL:
 
 ```bash
-/Applications/Tailscale.app/Contents/MacOS/tailscale status --json
 /Applications/Tailscale.app/Contents/MacOS/tailscale serve status
 ```
 
-On this Mac mini, the current tailnet identity is:
+Then open the HTTPS URL shown by Tailscale from another device on your tailnet.
 
-- Tailscale IP: `100.114.48.83`
-- MagicDNS name: `dongyoungkim-macmini.tail55b8ab.ts.net`
-
-Once `tailscale serve` is enabled, open the app from another Tailscale-connected device at:
-
-- `https://dongyoungkim-macmini.tail55b8ab.ts.net`
-
-### 5. Restart and teardown
+### 5. Everyday commands
 
 ```bash
-# restart OrbStack containers
+# rebuild and restart the Docker web app
 ./scripts/deploy-orbstack.sh
 
-# stop OrbStack containers
+# stop Docker containers
 /Applications/OrbStack.app/Contents/MacOS/xbin/docker-compose down
 
-# disable Tailscale Serve
+# turn off Tailscale Serve
 /Applications/Tailscale.app/Contents/MacOS/tailscale serve reset
 ```
 
-The containers proxy `/api/*` to the host bridge at `host.docker.internal:8787`, which matches the macOS-hosted bridge use case.
+### 6. If it does not work
+
+- If the web UI loads but chat fails, the host bridge is probably not running.
+- If remote access fails, check `tailscale serve status`.
+- If Docker is running but the app is stale, rerun `./scripts/deploy-orbstack.sh`.
 
 ## Notes
 

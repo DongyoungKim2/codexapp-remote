@@ -165,6 +165,7 @@ export function LiveThreadClient({ initialThread, runtimeOptions }: LiveThreadCl
   const looseApprovals = pendingApprovals.filter((approval) => !approval.turnId || !knownTurnIds.has(approval.turnId));
   const timelineEntries = buildTimelineEntries(thread.turns, pendingApprovals);
   const composerDisabled = pendingAction !== null || thread.archived || thread.connection.status !== "ready";
+  const hasActiveTurn = Boolean(thread.activeTurnId);
 
   async function submitMessage() {
     if (!composer.trim() || composerDisabled) {
@@ -330,6 +331,11 @@ export function LiveThreadClient({ initialThread, runtimeOptions }: LiveThreadCl
         className="composer-bar"
         onSubmit={(event) => {
           event.preventDefault();
+          if (hasActiveTurn) {
+            void performInterrupt();
+            return;
+          }
+
           void submitMessage();
         }}
       >
@@ -377,8 +383,28 @@ export function LiveThreadClient({ initialThread, runtimeOptions }: LiveThreadCl
               </option>
             ))}
           </select>
-          <button className="button primary composer-send" type="submit" disabled={composerDisabled || !composer.trim()}>
-            {pendingAction === "message" ? "Sending..." : "Send"}
+          <button
+            className={`button primary composer-send ${hasActiveTurn ? "danger" : ""}`}
+            type="submit"
+            disabled={hasActiveTurn ? composerDisabled : composerDisabled || !composer.trim()}
+            aria-label={
+              pendingAction === "interrupt"
+                ? "Stopping response"
+                : pendingAction === "message"
+                  ? "Sending message"
+                  : hasActiveTurn
+                    ? "Stop response"
+                    : "Send message"
+            }
+            title={hasActiveTurn ? "Stop" : "Send"}
+          >
+            {hasActiveTurn ? (
+              <span className={`composer-stop-icon ${pendingAction === "interrupt" ? "is-busy" : ""}`} aria-hidden="true" />
+            ) : (
+              <span className={`composer-send-icon ${pendingAction === "message" ? "is-busy" : ""}`} aria-hidden="true">
+                ↑
+              </span>
+            )}
           </button>
         </div>
       </form>
