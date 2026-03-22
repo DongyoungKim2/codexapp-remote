@@ -28,6 +28,10 @@ export async function registerThreadRoutes(
     return threadService.listThreads(query.projectId);
   });
 
+  app.get("/api/runtime-options", async () => {
+    return threadService.getRuntimeOptions();
+  });
+
   app.post("/api/threads", async (request, reply) => {
     try {
       const input = createThreadInputSchema.parse(request.body);

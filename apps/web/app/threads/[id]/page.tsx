@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 
 import { LiveThreadClient } from "../../../components/live-thread-client";
-import { getThreadDetail } from "../../../lib/api";
+import { getRuntimeOptions, getThreadDetail } from "../../../lib/api";
 
 type ThreadPageProps = {
   params: Promise<{ id: string }>;
@@ -11,9 +11,12 @@ export default async function ThreadPage({ params }: ThreadPageProps) {
   const { id } = await params;
 
   try {
-    const thread = await getThreadDetail(id);
+    const [thread, runtimeOptions] = await Promise.all([
+      getThreadDetail(id),
+      getRuntimeOptions()
+    ]);
 
-    return <LiveThreadClient initialThread={thread} />;
+    return <LiveThreadClient initialThread={thread} runtimeOptions={runtimeOptions} />;
   } catch {
     notFound();
   }

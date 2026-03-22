@@ -272,6 +272,23 @@ export const appServerConnectionStateSchema = z.object({
 
 export type AppServerConnectionState = z.infer<typeof appServerConnectionStateSchema>;
 
+export const runtimeModelOptionSchema = z.object({
+  slug: z.string(),
+  displayName: z.string(),
+  defaultReasoningEffort: z.string(),
+  reasoningEfforts: z.array(z.string())
+});
+
+export type RuntimeModelOption = z.infer<typeof runtimeModelOptionSchema>;
+
+export const runtimeOptionsSchema = z.object({
+  defaultModel: z.string(),
+  defaultReasoningEffort: z.string(),
+  models: z.array(runtimeModelOptionSchema)
+});
+
+export type RuntimeOptions = z.infer<typeof runtimeOptionsSchema>;
+
 export const threadDetailSchema = threadSummarySchema.extend({
   project: projectTargetSchema.nullable(),
   turns: z.array(threadTurnSchema),
@@ -302,6 +319,8 @@ export type CreateThreadInput = z.infer<typeof createThreadInputSchema>;
 
 export const createThreadMessageInputSchema = z.object({
   input: z.string().min(1),
+  model: z.string().min(1).optional(),
+  reasoningEffort: z.string().min(1).optional(),
   approvalPolicy: approvalPolicySchema.optional(),
   sandboxMode: sandboxModeSchema.optional()
 });

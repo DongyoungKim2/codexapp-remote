@@ -27,14 +27,14 @@ export default async function NewThreadPage({ searchParams }: NewThreadPageProps
         </div>
       </div>
       {registeredProjects.length ? (
-        <section className="section-card">
+        <section className="section-card section-card-soft">
           <ThreadForm
             projects={registeredProjects}
             {...(params.projectId ? { initialProjectId: params.projectId } : {})}
           />
         </section>
       ) : (
-        <section className="section-card">
+        <section className="section-card section-card-soft">
           <p className="empty-state">Register a workspace from the home screen before starting a fresh thread.</p>
         </section>
       )}

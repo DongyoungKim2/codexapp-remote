@@ -5,6 +5,7 @@ import type {
   CreateThreadInput,
   CreateThreadMessageInput,
   ProjectTarget,
+  RuntimeOptions,
   ThreadDetail,
   ThreadEvent,
   ThreadSummary
@@ -66,6 +67,10 @@ export async function createThread(input: CreateThreadInput): Promise<ThreadDeta
 export async function getThreadDetail(threadId: string): Promise<ThreadDetail> {
   const payload = await request<{ thread: ThreadDetail }>(`/api/threads/${threadId}`);
   return payload.thread;
+}
+
+export async function getRuntimeOptions(): Promise<RuntimeOptions> {
+  return request<RuntimeOptions>("/api/runtime-options");
 }
 
 export async function sendThreadMessage(threadId: string, input: CreateThreadMessageInput): Promise<ThreadDetail> {

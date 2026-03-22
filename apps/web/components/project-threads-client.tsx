@@ -69,26 +69,29 @@ export function ProjectThreadsClient({
 
   return (
     <div className="stack-lg">
-      <section className="page-header">
-        <div className="meta-row">
-          <a className="button subtle" href="/">
-            Projects
-          </a>
-          {project.kind === "registered" ? (
-            <a className="button primary" href={`/threads/new?projectId=${project.id}`}>
+      <section className="page-header simple-header">
+        {project.kind === "registered" ? (
+          <div className="thread-list-header-actions">
+            <a className="button primary wide-button" href={`/threads/new?projectId=${project.id}`}>
               New thread
             </a>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
         <div className="stack-xs">
-          <p className="eyebrow">{project.kind === "registered" ? "Project" : "Imported workspace"}</p>
-          <h1 className="page-title">{project.name}</h1>
-          <p className="path-text">{project.cwd}</p>
-          {lastSyncedAt ? <p className="muted-text">Updated {formatTimestamp(lastSyncedAt)}</p> : null}
-        </div>
-        <div className="meta-row">
-          <span className={`pill connection ${connection.status}`}>{connection.status}</span>
-          <span className="pill subtle-pill">{orderedThreads.length} threads</span>
+          <div className="project-header-title">
+            <a className="button subtle circle-back" aria-label="Back to home" href="/">
+              <span className="back-icon" aria-hidden="true">
+                ←
+              </span>
+            </a>
+            <div className="stack-xs">
+              <h1 className="page-title">{project.name}</h1>
+              <p className="muted-text">
+                {orderedThreads.length} threads
+                {lastSyncedAt ? ` · Updated ${formatTimestamp(lastSyncedAt)}` : ""}
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -98,22 +101,17 @@ export function ProjectThreadsClient({
       {orderedThreads.length ? (
         <section className="thread-list">
           {orderedThreads.map((thread) => (
-            <a key={thread.id} className="thread-card minimal-thread-card" href={`/threads/${thread.id}`}>
-              <div className="meta-row">
-                <span className={`pill ${thread.status}`}>{thread.status}</span>
+            <a key={thread.id} className="thread-card thread-row" href={`/threads/${thread.id}`}>
+              <div className="meta-row thread-row-meta">
+                <strong>{thread.name ?? thread.preview ?? "Untitled thread"}</strong>
                 <span className="muted-text">{formatTimestamp(thread.updatedAt)}</span>
               </div>
-              <strong>{thread.name ?? thread.preview ?? "Untitled thread"}</strong>
               <p className="card-copy">{thread.preview || "Open the thread to continue the conversation."}</p>
-              <div className="meta-row">
-                <span>{thread.origin === "web" ? "Started here" : "Imported"}</span>
-                <span>{thread.lastTurnStatus ?? "idle"}</span>
-              </div>
             </a>
           ))}
         </section>
       ) : (
-        <section className="section-card">
+        <section className="section-card section-card-soft">
           <p className="empty-state">
             {project.kind === "registered"
               ? "No saved threads yet. Start the first thread from this project."

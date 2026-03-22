@@ -3,6 +3,7 @@
 import type {
   ApprovalPrompt,
   ApprovalScope,
+  RuntimeOptions,
   ThreadDetail,
   ThreadEvent,
   ThreadItem,
@@ -47,21 +48,40 @@ const EVENT_TYPES = [
 
 type LiveThreadClientProps = {
   initialThread: ThreadDetail;
+  runtimeOptions: RuntimeOptions;
 };
 
-export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
+export function LiveThreadClient({ initialThread, runtimeOptions }: LiveThreadClientProps) {
   const [thread, setThread] = useState(initialThread);
   const [composer, setComposer] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [approvalScopes, setApprovalScopes] = useState<Record<string, ApprovalScope>>({});
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [planMode, setPlanMode] = useState(false);
+  const [model, setModel] = useState(runtimeOptions.defaultModel);
+  const [reasoningEffort, setReasoningEffort] = useState(runtimeOptions.defaultReasoningEffort);
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
+  const selectedModel = runtimeOptions.models.find((option) => option.slug === model) ?? runtimeOptions.models[0]!;
+  const reasoningOptions = selectedModel.reasoningEfforts;
 
   useEffect(() => {
     setThread(initialThread);
     setError(null);
   }, [initialThread]);
+
+  useEffect(() => {
+    const nextModel = runtimeOptions.models.some((option) => option.slug === model)
+      ? model
+      : runtimeOptions.defaultModel;
+    setModel(nextModel);
+
+    const nextReasoningOptions = runtimeOptions.models.find((option) => option.slug === nextModel)?.reasoningEfforts
+      ?? [];
+    const fallbackReasoning = runtimeOptions.models.find((option) => option.slug === nextModel)?.defaultReasoningEffort
+      ?? runtimeOptions.defaultReasoningEffort;
+    setReasoningEffort((current) => nextReasoningOptions.includes(current) ? current : fallbackReasoning);
+  }, [runtimeOptions, model]);
 
   useEffect(() => {
     setLastSyncedAt(new Date().toISOString());
@@ -158,7 +178,9 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
     startTransition(async () => {
       try {
         const next = await sendThreadMessage(thread.id, {
-          input: composer.trim()
+          input: buildComposerInput(composer.trim(), planMode),
+          model,
+          reasoningEffort
         });
         setThread(next);
         setLastSyncedAt(new Date().toISOString());
@@ -232,12 +254,20 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
   return (
     <div className="thread-screen">
       <header className="thread-header">
-        <a className="button subtle" href={thread.project ? `/projects/${thread.project.id}` : "/"}>
-          Back
-        </a>
-        <div className="thread-header-copy">
-          <h1>{thread.name ?? thread.preview ?? "Untitled thread"}</h1>
-          <p className="muted-text">{thread.project?.name ?? "Discovered workspace"}</p>
+        <div className="thread-header-title">
+          <a
+            className="button subtle circle-back"
+            aria-label="Back to project"
+            href={thread.project ? `/projects/${thread.project.id}` : "/"}
+          >
+            <span className="back-icon" aria-hidden="true">
+              ←
+            </span>
+          </a>
+          <div className="thread-header-copy">
+            <h1>{thread.name ?? thread.preview ?? "Untitled thread"}</h1>
+            <p className="muted-text">{thread.project?.name ?? "Discovered workspace"}</p>
+          </div>
         </div>
         <div className="header-actions">
           {thread.activeTurnId ? (
@@ -250,18 +280,22 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
               Stop
             </button>
           ) : null}
+          {!thread.activeTurnId ? (
+            <button
+              className="button subtle header-archive"
+              type="button"
+              onClick={performArchive}
+              disabled={pendingAction !== null || thread.archived}
+            >
+              {thread.archived ? "Archived" : "Archive"}
+            </button>
+          ) : null}
         </div>
       </header>
 
-      <section className="thread-status-bar">
-        <div className="meta-row">
-          <span className={`pill ${thread.status}`}>{thread.status}</span>
-          <span className={`pill connection ${thread.connection.status}`}>{thread.connection.status}</span>
-          {pendingApprovals.length ? <span className="pill warn">{pendingApprovals.length} approvals</span> : null}
-          {lastSyncedAt ? <span className="muted-text">Updated {formatTimestamp(lastSyncedAt)}</span> : null}
-        </div>
-        {error ? <p className="inline-error">{error}</p> : null}
-      </section>
+      {error ? <p className="inline-error">{error}</p> : null}
+      {pendingApprovals.length ? <p className="muted-text minimal-note">{pendingApprovals.length} approvals waiting</p> : null}
+      {lastSyncedAt ? <p className="muted-text minimal-note">Updated {formatTimestamp(lastSyncedAt)}</p> : null}
 
       <section className="timeline">
         {timelineEntries.length || looseApprovals.length ? (
@@ -313,47 +347,12 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
             ))}
           </>
         ) : (
-          <section className="section-card">
+          <section className="section-card section-card-soft">
             <p className="empty-state">No saved messages are loaded for this thread yet.</p>
           </section>
         )}
         <div ref={bottomAnchorRef} className="timeline-bottom" />
       </section>
-
-      <details className="section-card disclosure-card">
-        <summary>
-          <div>
-            <p className="eyebrow">Options</p>
-            <h2>Thread details</h2>
-          </div>
-          <span className="muted-text">{thread.events.length} events</span>
-        </summary>
-        <div className="stack">
-          <button
-            className="button subtle"
-            type="button"
-            onClick={performArchive}
-            disabled={pendingAction !== null || thread.archived}
-          >
-            {thread.archived ? "Archived" : "Archive thread"}
-          </button>
-          <p className="path-text">{thread.cwd}</p>
-        </div>
-        <ul className="event-log">
-          {thread.events.map((event) => (
-            <li key={event.sequence} className="event">
-              <strong>{event.type}</strong>
-              <span className="meta-row">
-                <span>{event.createdAt}</span>
-                <span>#{event.sequence}</span>
-              </span>
-              {event.title ? <p>{event.title}</p> : null}
-              {event.message ? <p>{event.message}</p> : null}
-              <pre>{JSON.stringify(event.data, null, 2)}</pre>
-            </li>
-          ))}
-        </ul>
-      </details>
 
       <form
         className="composer-bar"
@@ -363,7 +362,6 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
         }}
       >
         <label className="composer-field" htmlFor="follow-up">
-          <span className="composer-label">Follow-up</span>
           <textarea
             id="follow-up"
             value={composer}
@@ -372,12 +370,56 @@ export function LiveThreadClient({ initialThread }: LiveThreadClientProps) {
             disabled={composerDisabled}
           />
         </label>
-        <button className="button primary composer-send" type="submit" disabled={composerDisabled || !composer.trim()}>
-          {pendingAction === "message" ? "Sending..." : "Send"}
-        </button>
+        <div className="composer-controls">
+          <button
+            className={`button subtle mode-button ${planMode ? "is-active" : ""}`}
+            type="button"
+            onClick={() => setPlanMode((current) => !current)}
+            aria-pressed={planMode}
+          >
+            Plan
+          </button>
+          <select
+            className="composer-select"
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            disabled={composerDisabled}
+            aria-label="Model"
+          >
+            {runtimeOptions.models.map((option) => (
+              <option key={option.slug} value={option.slug}>
+                {option.displayName}
+              </option>
+            ))}
+          </select>
+          <select
+            className="composer-select"
+            value={reasoningEffort}
+            onChange={(event) => setReasoningEffort(event.target.value)}
+            disabled={composerDisabled}
+            aria-label="Reasoning"
+          >
+            {reasoningOptions.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+          <button className="button primary composer-send" type="submit" disabled={composerDisabled || !composer.trim()}>
+            {pendingAction === "message" ? "Sending..." : "Send"}
+          </button>
+        </div>
       </form>
     </div>
   );
+}
+
+function buildComposerInput(input: string, planMode: boolean): string {
+  if (!planMode) {
+    return input;
+  }
+
+  return `Plan mode: first produce a concise step-by-step plan for this request, call out assumptions, and wait for confirmation before making major changes.\n\n${input}`;
 }
 
 function ApprovalCard(props: {

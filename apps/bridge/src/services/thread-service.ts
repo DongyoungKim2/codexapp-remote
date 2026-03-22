@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+
 import type {
   ApprovalDecisionInput,
   ApprovalPrompt,
@@ -6,6 +8,7 @@ import type {
   CreateThreadInput,
   CreateThreadMessageInput,
   MessagePhase,
+  RuntimeOptions,
   ThreadDetail,
   ThreadEvent,
   ThreadItem,
@@ -35,6 +38,25 @@ import { EventService } from "./event-service.js";
 import { ProjectAccessService } from "./project-access.js";
 import { Store } from "./store.js";
 
+function buildThreadConfig(input: { model?: string; reasoningEffort?: string }): Record<string, string> | undefined {
+  const config: Record<string, string> = {};
+
+  if (input.model) {
+    config.model = input.model;
+  }
+
+  if (input.reasoningEffort) {
+    config.model_reasoning_effort = input.reasoningEffort;
+  }
+
+  return Object.keys(config).length ? config : undefined;
+}
+
+type ThreadSessionOptions = {
+  model?: string;
+  reasoningEffort?: string;
+};
+
 export class ThreadService {
   constructor(
     private readonly store: Store,
@@ -49,6 +71,10 @@ export class ThreadService {
 
   async listProjects() {
     return this.store.listProjects();
+  }
+
+  async getRuntimeOptions(): Promise<RuntimeOptions> {
+    return readRuntimeOptions();
   }
 
   async createProject(input: CreateProjectInput, actor = "operator") {
@@ -164,6 +190,14 @@ export class ThreadService {
         return;
       }
 
+      const sessionOptions = {
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {})
+      };
+      if (Object.keys(sessionOptions).length) {
+        await this.resumeThreadIntoSession(thread, sessionOptions);
+      }
+
       await this.appServer.startTurn({
         threadId,
         input: [buildTextInput(input.input)],
@@ -179,7 +213,10 @@ export class ThreadService {
         throw error;
       }
 
-      await this.resumeThreadIntoSession(thread);
+      await this.resumeThreadIntoSession(thread, {
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {})
+      });
       await sendMessage();
     }
 
@@ -420,10 +457,15 @@ export class ThreadService {
     });
   }
 
-  private async resumeThreadIntoSession(thread: ThreadSummary): Promise<void> {
+  private async resumeThreadIntoSession(
+    thread: ThreadSummary,
+    input?: ThreadSessionOptions
+  ): Promise<void> {
+    const config = buildThreadConfig(input ?? {});
     const resumed = await this.appServer.resumeThread({
       threadId: thread.id,
       cwd: thread.cwd,
+      ...(config ? { config } : {}),
       persistExtendedHistory: true
     });
 
@@ -1197,5 +1239,94 @@ function formatUnknownItem(item: AppServerThreadItem): string | null {
     return JSON.stringify(item, null, 2);
   } catch {
     return null;
+  }
+}
+
+function readRuntimeOptions(): RuntimeOptions {
+  const homeDir = process.env.HOME ?? process.env.USERPROFILE;
+  const fallback: RuntimeOptions = {
+    defaultModel: "gpt-5.4",
+    defaultReasoningEffort: "medium",
+    models: [{
+      slug: "gpt-5.4",
+      displayName: "gpt-5.4",
+      defaultReasoningEffort: "medium",
+      reasoningEfforts: ["low", "medium", "high", "xhigh"]
+    }]
+  };
+
+  if (!homeDir) {
+    return fallback;
+  }
+
+  const modelsPath = `${homeDir}/.codex/models_cache.json`;
+  const configPath = `${homeDir}/.codex/config.toml`;
+
+  let defaultModel = fallback.defaultModel;
+  let defaultReasoningEffort = fallback.defaultReasoningEffort;
+
+  if (existsSync(configPath)) {
+    const configText = readFileSync(configPath, "utf8");
+    const modelMatch = configText.match(/^model\s*=\s*"([^"]+)"/m);
+    const reasoningMatch = configText.match(/^model_reasoning_effort\s*=\s*"([^"]+)"/m);
+    defaultModel = modelMatch?.[1] ?? defaultModel;
+    defaultReasoningEffort = reasoningMatch?.[1] ?? defaultReasoningEffort;
+  }
+
+  if (!existsSync(modelsPath)) {
+    return {
+      ...fallback,
+      defaultModel,
+      defaultReasoningEffort
+    };
+  }
+
+  try {
+    const raw = JSON.parse(readFileSync(modelsPath, "utf8")) as {
+      models?: Array<{
+        slug?: string;
+        display_name?: string;
+        visibility?: string;
+        default_reasoning_level?: string;
+        supported_reasoning_levels?: Array<{ effort?: string }>;
+      }>;
+    };
+
+    const models = (raw.models ?? [])
+      .filter((model) => model.visibility === "list" && model.slug)
+      .map((model) => ({
+        slug: model.slug!,
+        displayName: model.display_name ?? model.slug!,
+        defaultReasoningEffort: model.default_reasoning_level ?? "medium",
+        reasoningEfforts: (model.supported_reasoning_levels ?? [])
+          .map((level) => level.effort)
+          .filter((effort): effort is string => Boolean(effort))
+      }))
+      .filter((model) => model.reasoningEfforts.length > 0);
+
+    if (!models.length) {
+      return {
+        ...fallback,
+        defaultModel,
+        defaultReasoningEffort
+      };
+    }
+
+    const selectedModel = models.find((model) => model.slug === defaultModel) ?? models[0]!;
+    const selectedReasoning = selectedModel.reasoningEfforts.includes(defaultReasoningEffort)
+      ? defaultReasoningEffort
+      : selectedModel.defaultReasoningEffort;
+
+    return {
+      defaultModel: selectedModel.slug,
+      defaultReasoningEffort: selectedReasoning,
+      models
+    };
+  } catch {
+    return {
+      ...fallback,
+      defaultModel,
+      defaultReasoningEffort
+    };
   }
 }

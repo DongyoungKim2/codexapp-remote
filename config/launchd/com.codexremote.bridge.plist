@@ -6,23 +6,10 @@
     <string>com.codexremote.bridge</string>
     <key>ProgramArguments</key>
     <array>
-      <string>/opt/homebrew/bin/corepack</string>
-      <string>pnpm</string>
-      <string>--filter</string>
-      <string>@codex-remote/bridge</string>
-      <string>dev</string>
+      <string>/Users/dongyoungkim/Projects/codexapp-remote/scripts/run-host-bridge.sh</string>
     </array>
     <key>WorkingDirectory</key>
     <string>/Users/dongyoungkim/Projects/codexapp-remote</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-      <key>CODEX_REMOTE_SESSION_TOKEN</key>
-      <string>change-me</string>
-      <key>CODEX_REMOTE_REPO_ALLOWLIST</key>
-      <string>/Users/dongyoungkim/Projects</string>
-      <key>CODEX_REMOTE_CODEX_BINARY</key>
-      <string>/Applications/Codex.app/Contents/Resources/codex</string>
-    </dict>
     <key>KeepAlive</key>
     <true/>
     <key>RunAtLoad</key>
