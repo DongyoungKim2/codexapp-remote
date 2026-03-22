@@ -1,14 +1,17 @@
 "use client";
 
 import type {
+  ApprovalPolicy,
   AppServerConnectionState,
   ProjectTarget,
+  SandboxMode,
   ThreadSummary
 } from "@codex-remote/shared";
 
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
-import { listThreads } from "../lib/api";
+import { createProject, createThread, listThreads } from "../lib/api";
 import { formatTimestamp } from "../lib/time";
 
 type ProjectThreadsClientProps = {
@@ -22,10 +25,12 @@ export function ProjectThreadsClient({
   initialThreads,
   initialConnection
 }: ProjectThreadsClientProps) {
+  const router = useRouter();
   const [threads, setThreads] = useState(initialThreads);
   const [connection, setConnection] = useState(initialConnection);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [isCreatingThread, setIsCreatingThread] = useState(false);
 
   const refreshRef = useRef<() => Promise<void>>(async () => {});
 
@@ -67,29 +72,61 @@ export function ProjectThreadsClient({
 
   const orderedThreads = [...threads].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 
+  const handleCreateThread = () => {
+    if (isCreatingThread) {
+      return;
+    }
+
+    setIsCreatingThread(true);
+    setSyncError(null);
+
+    startTransition(async () => {
+      try {
+        const activeProject = project.kind === "registered"
+          ? project
+          : await createProject({
+              name: project.name,
+              cwd: project.cwd,
+              defaultBranch: project.defaultBranch ?? undefined
+            });
+        const thread = await createThread({
+          projectId: activeProject.id,
+          input: "Start a new chat in this project.",
+          approvalPolicy: "on-request" satisfies ApprovalPolicy,
+          sandboxMode: "workspace-write" satisfies SandboxMode
+        });
+        router.push(`/threads/${thread.id}`);
+      } catch (error) {
+        setSyncError(error instanceof Error ? error.message : "Failed to create thread");
+        setIsCreatingThread(false);
+      }
+    });
+  };
+
   return (
     <div className="stack-lg">
-      <section className="page-header simple-header">
-        {project.kind === "registered" ? (
-          <div className="thread-list-header-actions">
-            <a className="button primary wide-button" href={`/threads/new?projectId=${project.id}`}>
-              New thread
-            </a>
-          </div>
-        ) : null}
-        <div className="stack-xs">
+      <section className="page-header simple-header sticky-page-header">
+        <div className="project-header-shell">
           <div className="project-header-title">
             <a className="button subtle circle-back" aria-label="Back to home" href="/">
               <span className="back-icon" aria-hidden="true">
                 ←
               </span>
             </a>
-            <div className="stack-xs">
+            <div className="project-header-copy">
               <h1 className="page-title">{project.name}</h1>
               <p className="muted-text">
                 {orderedThreads.length} threads
                 {lastSyncedAt ? ` · Updated ${formatTimestamp(lastSyncedAt)}` : ""}
               </p>
+              <button
+                className="button subtle project-new-thread-button"
+                type="button"
+                disabled={isCreatingThread}
+                onClick={handleCreateThread}
+              >
+                {isCreatingThread ? "Starting..." : "New thead"}
+              </button>
             </div>
           </div>
         </div>

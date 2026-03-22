@@ -133,8 +133,20 @@ code {
   min-width: 0;
 }
 
+.project-header-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .thread-header-copy {
   min-width: 0;
+}
+
+.project-header-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
 }
 
 .thread-header-copy h1,
@@ -154,13 +166,15 @@ code {
 }
 
 .page-title {
-  font-size: clamp(2rem, 8vw, 3rem);
-  line-height: 1;
-  letter-spacing: -0.05em;
+  font-size: 1rem;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 
 .brand-title {
-  max-width: 10ch;
+  max-width: none;
 }
 
 .hero-summary {
@@ -184,6 +198,29 @@ code {
   border: 0;
   border-radius: 0;
   padding: 16px 0 4px;
+}
+
+.sticky-page-header {
+  position: sticky;
+  top: 0;
+  z-index: 18;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  background:
+    linear-gradient(180deg, rgba(10, 10, 10, 0.98) 0%, rgba(10, 10, 10, 0.94) 78%, rgba(10, 10, 10, 0) 100%);
+  backdrop-filter: blur(10px);
+}
+
+.project-header-shell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.project-header-actions {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 10px;
 }
 
 .meta-row,
@@ -240,6 +277,13 @@ code {
   color: #0a0a0a;
 }
 
+.button.icon-button {
+  flex: 0 0 auto;
+  width: 42px;
+  min-width: 42px;
+  padding: 0;
+}
+
 .button.danger {
   background: rgba(248, 113, 113, 0.12);
   color: var(--danger);
@@ -257,6 +301,14 @@ code {
 .thread-list-header-actions {
   display: grid;
   justify-items: center;
+}
+
+.project-new-thread-button {
+  justify-self: start;
+  min-height: 36px;
+  padding: 0 14px;
+  border-color: var(--line-strong);
+  background: #151515;
 }
 
 .thread-list-header-actions {
@@ -553,11 +605,6 @@ code {
   gap: 8px;
   align-items: center;
   min-width: 0;
-}
-
-.header-archive {
-  min-width: auto;
-  justify-self: center;
 }
 
 .circle-back {

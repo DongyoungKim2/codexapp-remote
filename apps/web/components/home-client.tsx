@@ -84,7 +84,7 @@ export function HomeClient({ projects, threads, connection }: HomeClientProps) {
 
   return (
     <div className="stack-lg">
-      <section className="page-header simple-header">
+      <section className="page-header simple-header sticky-page-header">
         <p className="eyebrow">Codex Remote</p>
         <h1 className="page-title brand-title">Projects</h1>
         <p className="hero-summary">Open a workspace and keep going.</p>

@@ -17,7 +17,6 @@ import {
 import { startTransition, useEffect, useRef, useState } from "react";
 
 import {
-  archiveThread,
   eventStreamUrl,
   getThreadDetail,
   interruptThread,
@@ -214,23 +213,6 @@ export function LiveThreadClient({ initialThread, runtimeOptions }: LiveThreadCl
     });
   }
 
-  async function performArchive() {
-    setPendingAction("archive");
-    setError(null);
-
-    startTransition(async () => {
-      try {
-        const next = await archiveThread(thread.id);
-        setThread(next);
-        setLastSyncedAt(new Date().toISOString());
-      } catch (actionError) {
-        setError(actionError instanceof Error ? actionError.message : "Failed to archive thread");
-      } finally {
-        setPendingAction(null);
-      }
-    });
-  }
-
   async function performApproval(approval: ApprovalPrompt, decision: "approve" | "reject") {
     setPendingAction(approval.id);
     setError(null);
@@ -278,16 +260,6 @@ export function LiveThreadClient({ initialThread, runtimeOptions }: LiveThreadCl
               disabled={pendingAction !== null || !thread.activeTurnId}
             >
               Stop
-            </button>
-          ) : null}
-          {!thread.activeTurnId ? (
-            <button
-              className="button subtle header-archive"
-              type="button"
-              onClick={performArchive}
-              disabled={pendingAction !== null || thread.archived}
-            >
-              {thread.archived ? "Archived" : "Archive"}
             </button>
           ) : null}
         </div>
